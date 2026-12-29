@@ -251,44 +251,88 @@
 <section class="choose"><div class="wrap">
   <div class="intro">
     <h2>When to use GlassPipe, and when not to</h2>
-    <p>GlassPipe isn't for everyone. It's made for people who want an answer quickly, without signing up for anything.</p>
+    <p>GlassPipe isn't for everyone. Pick what you need and see which tool fits.</p>
   </div>
   <div class="way">
     <ul>
-      <li>Find out why an agent is slow, wrong or expensive</li>
-      <li>Show someone a problem with one link</li>
-      <li>Compare two runs of the same agent</li>
-      <li>Learn how AI agents work on the inside</li>
+      <li><button type="button">Find out why an agent is slow, wrong or expensive</button></li>
+      <li><button type="button">Show someone a problem with one link</button></li>
+      <li><button type="button">Compare two runs of the same agent</button></li>
+      <li><button type="button">Learn how AI agents work on the inside</button></li>
     </ul>
     <svg class="bus" fill="none" aria-hidden="true"></svg>
     <div class="to" id="to-glasspipe">
-      <img src="/brand/logo-on-orange.svg" alt="" width="94" height="90">
+      <div class="marks"><img src="/brand/logo-on-orange.svg" alt="" width="78" height="75"><img src="/brand/logo-on-light.svg" alt="" width="78" height="75"></div>
       <h3>Use GlassPipe</h3>
-      <p>Free, open source, no account.</p>
+      <div class="answers" aria-live="polite">
+        <p>The timeline shows how long every step took, which ones failed and what each one cost.</p>
+        <p>Press Share, check the preview and send the link. They don't need an account to open it.</p>
+        <p>Put two runs side by side and see what changed between them.</p>
+        <p>Open any step to read exactly what went in and what came out.</p>
+      </div>
     </div>
   </div>
   <div class="way other">
     <ul>
-      <li>Team accounts and permissions</li>
-      <li>Alerts and live monitoring</li>
-      <li>Company security rules such as SOC&nbsp;2</li>
+      <li><button type="button">Team accounts and permissions</button></li>
+      <li><button type="button">Alerts and live monitoring</button></li>
+      <li><button type="button">Company security rules such as SOC&nbsp;2</button></li>
     </ul>
     <svg class="bus" fill="none" aria-hidden="true"></svg>
     <div class="to" id="to-other">
       <h3>Use <a href="https://langfuse.com">Langfuse</a> or <a href="https://www.langchain.com/langsmith">LangSmith</a></h3>
-      <p>They're built for bigger teams.</p>
+      <div class="answers" aria-live="polite">
+        <p>GlassPipe has no accounts at all. These two are built for whole teams logging in.</p>
+        <p>They're made for watching an agent that real people use every day.</p>
+        <p>They're set up for the security checks that large companies ask for.</p>
+      </div>
     </div>
   </div>
 </div></section>
 
-<section id="questions"><div class="wrap fit">
-  <h2>Questions you'd ask</h2>
-  <div class="faq">
-    <details open><summary>What gets sent to your server?</summary><p>Nothing, until you choose to share a run. Recording and the dashboard stay on your computer.</p></details>
-    <details><summary>What about API keys and personal details?</summary><p>Common ones, such as API keys, tokens, emails and card numbers, are hidden before a run is shared. You can add your own rules with <code>GLASSPIPE_REDACT_PATTERNS</code>. Always read the preview, because you know your data best.</p></details>
-    <details><summary>How long do shared links last?</summary><p>30 days. You also get a delete token, so you can remove one sooner.</p></details>
-    <details><summary>Does it work with async code, streaming or LangChain?</summary><p>Not yet. Today it records regular Python functions, and calls made with the OpenAI and Anthropic libraries.</p></details>
-    <details><summary>Can I run the share service myself?</summary><p>There is no supported way to do that yet. Everything except sharing already works without our server.</p></details>
+<section id="questions"><div class="wrap">
+  <div class="intro"><h2>Questions you'd ask</h2></div>
+  <div class="qa" id="qa">
+    <div class="slab" id="slab"></div>
+    <button type="button" class="q" id="q0" aria-expanded="true" aria-controls="a0">What gets sent to your server?</button>
+    <div class="a on" id="a0" role="region" aria-labelledby="q0"><div>
+        <p>Nothing, until you choose to share a run. Recording and the dashboard stay on your computer.</p>
+        <div class="circuit" id="circuit">
+          <span>Your computer</span><i class="lead"></i><i class="lever"></i><i class="lead"></i><span>Our server</span>
+        </div>
+        <div class="demo-row"><button type="button" class="press" id="circuit-button" aria-pressed="false">Press Share</button><output id="circuit-text">Nothing is being sent.</output></div>
+    </div></div>
+    <button type="button" class="q" id="q1" aria-expanded="false" aria-controls="a1">What about API keys and personal details?</button>
+    <div class="a" id="a1" role="region" aria-labelledby="q1"><div>
+        <p>Common ones are hidden before a run is shared. You can add your own rules with <code>GLASSPIPE_REDACT_PATTERNS</code>. Always read the preview, because you know your data best.</p>
+        <div class="tryit">
+          <label for="try-in">Try it. What you type stays in your browser.</label>
+          <textarea id="try-in" rows="2" spellcheck="false" autocomplete="off">Email ann@example.com or call 415-555-0132</textarea>
+          <output id="try-out" for="try-in">Email <mark>[REDACTED:email]</mark> or call <mark>[REDACTED:phone_us]</mark></output>
+        </div>
+    </div></div>
+    <button type="button" class="q" id="q2" aria-expanded="false" aria-controls="a2">How long do shared links last?</button>
+    <div class="a" id="a2" role="region" aria-labelledby="q2"><div>
+        <p>30 days. You also get a delete token, so you can remove one sooner.</p>
+        <div class="days" id="days" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="demo-row"><input type="range" id="day" min="1" max="31" value="1" aria-label="Days since you shared"><output id="day-text" for="day">Day 1: the link works.</output></div>
+    </div></div>
+    <button type="button" class="q" id="q3" aria-expanded="false" aria-controls="a3">Does it work with async, streaming or LangChain?</button>
+    <div class="a" id="a3" role="region" aria-labelledby="q3"><div>
+        <p>Not yet. Today it records regular Python functions, and calls made with the OpenAI and Anthropic libraries.</p>
+        <div class="pair">
+          <div><h4>Works today</h4><ul><li>Python functions</li><li>OpenAI</li><li>Anthropic</li></ul></div>
+          <div class="no"><h4>Not yet</h4><ul><li>Async code</li><li>Streaming</li><li>LangChain</li></ul></div>
+        </div>
+    </div></div>
+    <button type="button" class="q" id="q4" aria-expanded="false" aria-controls="a4">Can I run the share service myself?</button>
+    <div class="a" id="a4" role="region" aria-labelledby="q4"><div>
+        <p>There is no supported way to do that yet. Everything except sharing already works without our server.</p>
+        <div class="pair">
+          <div><h4>On your computer</h4><ul><li>Recording</li><li>Timeline and costs</li><li>Comparing runs</li></ul></div>
+          <div class="no"><h4>Needs our server</h4><ul><li>Shared links</li></ul></div>
+        </div>
+    </div></div>
   </div>
 </div></section>
 </main>

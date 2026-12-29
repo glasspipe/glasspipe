@@ -16,6 +16,7 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 const $ = (id) => document.getElementById(id);
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
 const wide = matchMedia('(min-width: 901px)');
+document.documentElement.classList.add('js');
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Draws a wire through points, with cut corners like the ones around the logo
@@ -97,27 +98,117 @@ function showOriginal(original) {
 $('guard-bar').hidden = false;
 for (const button of choices) button.addEventListener('click', () => showOriginal(button.dataset.original === 'true'));
 
-// ---- When to use: wires from each need to the tool that fits ----
+// ---- When to use: pick a need, and the tool that fits switches on ----
+const ways = all('.way').map((way) => ({
+  way,
+  bus: way.querySelector('.bus'),
+  buttons: all('button', way),
+  answers: all('.answers p', way),
+}));
+let need = ways[0].buttons[0];
+
+function showNeed() {
+  for (const { way, bus, buttons, answers } of ways) {
+    const chosen = buttons.indexOf(need);
+    way.classList.toggle('live', chosen >= 0);
+    buttons.forEach((button, i) => button.setAttribute('aria-pressed', i === chosen));
+    // A tool that isn't chosen keeps the answer it had
+    if (chosen >= 0 || !answers.some((a) => a.classList.contains('on'))) {
+      answers.forEach((answer, i) => answer.classList.toggle('on', i === Math.max(0, chosen)));
+    }
+    bus.querySelector('.signal')?.remove();
+    const paths = [...bus.children];
+    paths.forEach((path, i) => path.classList.toggle('on', i === chosen));
+    if (paths[chosen]) {
+      bus.append(paths[chosen]); // draw it above the others
+      const signal = paths[chosen].cloneNode();
+      signal.setAttribute('class', 'signal');
+      bus.append(signal);
+    }
+  }
+}
+
 function drawBuses() {
-  for (const way of all('.way')) {
-    const items = all('li', way);
-    const bus = way.querySelector('.bus');
-    const top = bus.getBoundingClientRect().top;
-    const middle = bus.getBoundingClientRect().height / 2;
-    bus.innerHTML = items.map((item, i) => {
-      const box = item.getBoundingClientRect();
-      const from = box.top + box.height / 2 - top;
-      const to = middle + (i - (items.length - 1) / 2) * 16;
+  for (const { bus, buttons } of ways) {
+    const frame = bus.getBoundingClientRect();
+    bus.innerHTML = buttons.map((button, i) => {
+      const box = button.getBoundingClientRect();
+      const from = box.top + box.height / 2 - frame.top;
+      const to = frame.height / 2 + (i - (buttons.length - 1) / 2) * 16;
       // Outer wires turn first, so they never cross
-      const turn = 24 + Math.min(i, items.length - 1 - i) * 18;
+      const turn = 24 + Math.min(i, buttons.length - 1 - i) * 18;
       return `<path pathLength="1" d="M0 ${from}H${turn}L${turn + Math.min(50, Math.abs(to - from))} ${to}H130"/>`;
     }).join('');
-    items.forEach((item, i) => {
-      item.onmouseenter = () => bus.children[i].classList.add('hot');
-      item.onmouseleave = () => bus.children[i].classList.remove('hot');
+  }
+  showNeed();
+}
+for (const { buttons } of ways) {
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      need = button;
+      all('.fresh').forEach((w) => w.classList.remove('fresh'));
+      drawBuses();
     });
   }
 }
+showNeed();
+
+// ---- Questions ----
+const questions = all('.q');
+function placeSlab() {
+  const open = questions.find((q) => q.getAttribute('aria-expanded') === 'true');
+  if (!open) return;
+  $('slab').style.height = `${open.offsetHeight}px`;
+  $('slab').style.transform = `translateY(${open.offsetTop}px)`;
+}
+for (const question of questions) {
+  question.addEventListener('click', () => {
+    // On a phone, pressing an open question closes it
+    const close = !wide.matches && question.getAttribute('aria-expanded') === 'true';
+    for (const q of questions) {
+      const open = q === question && !close;
+      q.setAttribute('aria-expanded', open);
+      $(q.getAttribute('aria-controls')).classList.toggle('on', open);
+    }
+    placeSlab();
+  });
+}
+
+$('circuit-button').addEventListener('click', () => {
+  const closed = $('circuit').classList.toggle('closed');
+  $('circuit-button').setAttribute('aria-pressed', closed);
+  $('circuit-button').textContent = closed ? 'Stop' : 'Press Share';
+  $('circuit-text').textContent = closed ? 'Only the run you picked is sent.' : 'Nothing is being sent.';
+});
+
+$('day').addEventListener('input', () => {
+  const day = Number($('day').value);
+  [...$('days').children].forEach((box, i) => box.classList.toggle('gone', i < day - 1));
+  $('day-text').textContent = day > 30 ? 'After 30 days: the link is gone.' : `Day ${day}: the link works.`;
+});
+
+// The same rules the Python package uses for these (redact.py)
+const SECRETS = new RegExp([
+  '(?<anthropic_key>sk-ant-[a-zA-Z0-9\\-_]{20,})',
+  '(?<openai_key>sk-(?:proj-)?[a-zA-Z0-9_-]{20,})',
+  '(?<github_token>gh[pousr]_[A-Za-z0-9]{36,})',
+  '(?<email>[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})',
+  '(?<credit_card>\\b(?:\\d{4}[-\\s]?){3}\\d{4}\\b)',
+  '(?<us_ssn>\\b\\d{3}-\\d{2}-\\d{4}\\b)',
+  '(?<phone_us>\\b(?:\\+?1[-.\\s]?)?\\(?[0-9]{3}\\)?[-.\\s]?[0-9]{3}[-.\\s]?[0-9]{4}\\b)',
+].join('|'), 'g');
+$('try-in').addEventListener('input', () => {
+  const text = $('try-in').value;
+  const parts = [];
+  let at = 0;
+  for (const match of text.matchAll(SECRETS)) {
+    const mark = document.createElement('mark');
+    mark.textContent = `[REDACTED:${Object.keys(match.groups).find((name) => match.groups[name])}]`;
+    parts.push(text.slice(at, match.index), mark);
+    at = match.index + match[0].length;
+  }
+  $('try-out').replaceChildren(...parts, text.slice(at));
+});
 
 // ---- The wire that runs down the page ----
 const NS = 'http://www.w3.org/2000/svg';
@@ -195,12 +286,39 @@ function drawTrail() {
     const { left: x } = place(item);
     return { item, at: samples.find((s) => Math.abs(s.y - line) < 1 && s.x >= x)?.at ?? 0 };
   });
-  trail = { lines, samples, nodes, head, total };
+  const across = samples.filter((s) => Math.abs(s.y - line) < 1);
+  trail = { lines, samples, nodes, head, total, line, from: across[0].at, to: across.at(-1).at };
 }
 
 let reached = 0; // how much of the wire is drawn
 let frame = 0;
-function follow() {
+let before = 0;
+let holdUntil = 0;
+
+// How far the wire gets in this frame. It chases your scrolling, but takes its
+// time across the three steps, stopping a moment at each one.
+function advance(target, now) {
+  const { nodes, line, from, to } = trail;
+  const seconds = Math.min(0.05, (now - before) / 1000);
+  const gap = target - reached;
+  if (Math.abs(gap) < 1) return target;
+  let next = reached + gap * (1 - Math.exp(-8 * seconds));
+
+  const inView = line > scrollY && line < scrollY + innerHeight;
+  if (gap < 0 || !inView || reached >= to) return next;
+  if (reached < from) {
+    if (next >= from) holdUntil = now + 380;
+    return Math.min(next, from);
+  }
+  if (now < holdUntil) return reached;
+  next = Math.min(next, reached + 560 * seconds);
+  const stop = nodes.find(({ at }) => at > reached && at <= next);
+  if (!stop) return next;
+  holdUntil = now + 380;
+  return stop.at;
+}
+
+function follow(now) {
   frame = 0;
   if (!trail) return;
   const { lines, samples, nodes, head, total } = trail;
@@ -208,9 +326,8 @@ function follow() {
   const eye = scrollY + innerHeight * (0.6 + 0.4 * (scrollY / (end || 1)));
   let target = total;
   if (!calm) target = samples.findLast((s) => s.y <= eye)?.at ?? 0;
-
-  const gap = target - reached;
-  reached = calm || Math.abs(gap) < 1 ? target : reached + gap * 0.13;
+  reached = calm ? target : advance(target, now);
+  before = now;
   for (const { path, start, length } of lines) {
     path.style.strokeDashoffset = length - Math.min(length, Math.max(0, reached - start));
   }
@@ -221,12 +338,14 @@ function follow() {
   head.setAttribute('cy', point.y);
   head.style.opacity = tip.at > 0 ? 1 : 0;
   for (const { item, at } of nodes) item.classList.toggle('lit', reached >= at);
+  if (reached > total - 8) $('end-logo').classList.add('lit');
   if (reached !== target) frame = requestAnimationFrame(follow);
 }
 const queueFollow = () => { frame ||= requestAnimationFrame(follow); };
 
 function layout() {
   placeMarkers();
+  placeSlab();
   if (wide.matches) drawBuses();
   drawTrail();
   queueFollow();
@@ -250,9 +369,11 @@ if (!calm) {
     elements.forEach((element) => observer.observe(element));
   };
   const seen = (element) => element.classList.add('seen');
-  watch(all('.intro, .share-text, .fit, .end, .way'), 0.25, seen);
+  watch(all('.intro, .share-text, .end'), 0.25, seen);
+  all('.way').forEach((way) => way.classList.add('fresh'));
+  watch(all('.way'), 0.4, seen);
   watch(all('.window'), 0.35, seen);
-  if (!wide.matches) watch(all('.three li'), 0.5, (item) => item.classList.add('lit'));
+  if (!wide.matches) watch([...all('.three li'), $('end-logo')], 0.5, (item) => item.classList.add('lit'));
 
   // Start with the original data, then sweep the secrets away
   showOriginal(true);

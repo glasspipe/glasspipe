@@ -3,7 +3,7 @@ import json
 import re
 from pathlib import Path
 
-from glasspipe.redact import redact
+from glasspipe.redact import PATTERNS, redact
 
 PAGE = Path(__file__).resolve().parents[2] / "web" / "index.html"
 
@@ -16,3 +16,11 @@ def _block(html: str, block_id: str) -> dict:
 def test_website_redaction_example_is_real():
     html = PAGE.read_text()
     assert redact(_block(html, "raw")) == _block(html, "safe")
+
+
+def test_website_try_it_box_uses_the_real_rules():
+    script = PAGE.with_name("site.js").read_text()
+    rules = re.findall(r"'\(\?<(\w+)>(.*)\)',", script)
+    assert rules
+    for name, pattern in rules:
+        assert pattern.replace("\\\\", "\\") == PATTERNS[name], name
