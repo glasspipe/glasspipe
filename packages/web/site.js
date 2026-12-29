@@ -34,57 +34,143 @@ function wire(points, corner = 22) {
 }
 
 // ---- Sample dashboard ----
-const rows = all('button', $('steps'));
-const tabs = all('button', $('tabs'));
-let picked = rows.findIndex((row) => row.getAttribute('aria-pressed') === 'true');
+const screens = all('.screen');
+let screen = $('screen-research');
 
 function placeMarkers() {
-  const row = rows[picked];
-  $('pick').style.height = `${row.offsetHeight}px`;
-  $('pick').style.transform = `translateY(${row.offsetTop}px)`;
-  const tab = tabs.find((t) => t.getAttribute('aria-selected') === 'true');
-  $('underline').style.transform = `translateX(${tab.offsetLeft}px) scaleX(${tab.offsetWidth})`;
-
-  // The wire from the selected step to its details
-  const from = $('steps').offsetTop + row.offsetTop + row.offsetHeight / 2;
-  const d = `M0 ${from}L16 ${from}L48 36L64 36`;
-  const path = $('link').querySelector('path');
-  path.setAttribute('d', d);
-  path.style.d = `path("${d}")`;
-  $('link').querySelector('circle').setAttribute('transform', 'translate(64 36)');
+  for (const page of screens) {
+    const step = page.querySelector('.row:not([hidden]) .step[aria-pressed=true]');
+    if (!step) continue;
+    const pick = page.querySelector('.pick');
+    pick.style.height = `${step.offsetHeight}px`;
+    pick.style.transform = `translateY(${step.parentElement.offsetTop}px)`;
+    const tab = page.querySelector('[aria-selected=true]');
+    const on = page.querySelector('.tab-on');
+    on.style.width = `${tab.offsetWidth}px`;
+    on.style.transform = `translateX(${tab.offsetLeft}px)`;
+  }
 }
 
-$('steps').addEventListener('click', (event) => {
-  const next = rows.indexOf(event.target.closest('button'));
-  if (next < 0 || next === picked) return;
+function showScreen(next) {
+  if (next === screen) return;
+  next.style.setProperty('--side', next.id === 'screen-list' ? '-24px' : '24px');
+  screen.classList.remove('on', 'switched');
+  next.classList.add('on', 'switched');
+  screen = next;
+  placeMarkers(); // on a phone, pages that are not open have no size
+}
+
+const LISTS = { all: 'Runs', failed: 'Failed runs', running: 'Running now' };
+function showList(name) {
+  $('list-name').textContent = LISTS[name] ?? name;
+  $('list-alert').hidden = name !== 'all';
+  const shown = all('.runs li').filter((item) => {
+    item.hidden = name !== 'all' && name !== item.dataset.agent && !(name === 'failed' && 'failed' in item.dataset);
+    return !item.hidden;
+  });
+  $('list-runs').hidden = !shown.length;
+  $('list-empty').hidden = shown.length > 0;
+  markSide(name);
+  showScreen($('screen-list'));
+}
+function markSide(name) {
+  for (const button of all('button', $('side'))) {
+    if (button.dataset.list === name) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+  }
+}
+
+function pickStep(step) {
+  const page = step.closest('.screen');
+  const steps = all('.step', page);
+  const old = steps.findIndex((s) => s.getAttribute('aria-pressed') === 'true');
+  const next = steps.indexOf(step);
+  if (next === old) return;
   // Details arrive from the direction you moved in
-  $('details').style.setProperty('--from', next > picked ? '16px' : '-16px');
-  picked = next;
-  rows.forEach((row, i) => {
-    row.setAttribute('aria-pressed', i === picked);
-    $(`step-${row.dataset.step}`).classList.toggle('on', i === picked);
+  page.querySelector('.details').style.setProperty('--from', next > old ? '14px' : '-14px');
+  steps.forEach((s, i) => {
+    s.setAttribute('aria-pressed', i === next);
+    $(`step-${s.dataset.step}`).classList.toggle('on', i === next);
   });
   placeMarkers();
-  // On narrow screens the details sit below the list, often out of sight.
-  $(`step-${rows[picked].dataset.step}`).scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
-});
+  // On narrow screens the details sit below the list, often out of sight
+  if (!wide.matches) $(`step-${step.dataset.step}`).scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+}
 
 function openTab(tab) {
-  for (const t of tabs) {
-    t.setAttribute('aria-selected', t === tab);
-    t.tabIndex = t === tab ? 0 : -1;
-    $(t.getAttribute('aria-controls')).classList.toggle('on', t === tab);
+  for (const other of all('[role=tab]', tab.parentElement)) {
+    const on = other === tab;
+    other.setAttribute('aria-selected', on);
+    other.tabIndex = on ? 0 : -1;
+    $(other.getAttribute('aria-controls')).classList.toggle('on', on);
   }
   placeMarkers();
 }
-$('tabs').hidden = false;
-for (const tab of tabs) tab.addEventListener('click', () => openTab(tab));
-$('tabs').addEventListener('keydown', (event) => {
-  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-  const other = tabs.find((t) => t.tabIndex === -1);
-  openTab(other);
-  other.focus();
+
+function fold(button) {
+  const open = button.getAttribute('aria-expanded') !== 'true';
+  button.setAttribute('aria-expanded', open);
+  const inside = all('.row[data-depth="1"]', button.closest('.steps'));
+  // If the chosen step is about to be hidden, choose the one it is inside
+  if (!open && inside.some((row) => row.querySelector('[aria-pressed=true]'))) pickStep(button.nextElementSibling);
+  for (const row of inside) row.hidden = !open;
+  placeMarkers();
+}
+
+// Draws the bars again, in the order the steps happened
+let replayTimer = 0;
+function stopReplay() {
+  clearTimeout(replayTimer);
+  for (const page of screens) {
+    page.classList.remove('playing');
+    const button = page.querySelector('.replay');
+    if (button) button.textContent = 'Replay';
+  }
+}
+function replay(button) {
+  const page = button.closest('.screen');
+  const playing = page.classList.contains('playing');
+  stopReplay();
+  if (playing) return;
+  openTab(page.querySelector('[role=tab]'));
+  page.classList.add('playing');
+  button.textContent = 'Stop';
+  replayTimer = setTimeout(stopReplay, 2300);
+}
+
+$('sample').addEventListener('click', ({ target }) => {
+  const button = target.closest('button');
+  if (!button) return;
+  if (!button.matches('.replay')) stopReplay();
+  const focusLost = button.closest('.screen') && (button.dataset.list || button.dataset.open);
+  if (button.dataset.list) showList(button.dataset.list);
+  if (button.dataset.open) {
+    showScreen($(`screen-${button.dataset.open}`));
+    markSide(screen.dataset.agent);
+  }
+  // The button you pressed is gone, so move on to the new page
+  if (focusLost) all('button', screen).find((b) => b.offsetParent).focus({ preventScroll: true });
+  if (button.matches('.step')) pickStep(button);
+  if (button.matches('.fold')) fold(button);
+  if (button.matches('.replay')) replay(button);
+  if (button.matches('[role=tab]')) openTab(button);
 });
+$('sample').addEventListener('keydown', (event) => {
+  const move = (items, by) => {
+    const next = items[items.indexOf(event.target) + by];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+    next.click();
+  };
+  const by = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[event.key];
+  if (!by) return;
+  const sideways = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+  if (!sideways && event.target.matches('.step')) move(all('.row:not([hidden]) .step', screen), by);
+  if (sideways && event.target.matches('[role=tab]')) move(all('[role=tab]', event.target.parentElement), by);
+});
+for (const part of all('.tabs', $('sample'))) part.hidden = false;
+if (!calm) for (const part of all('.replay')) part.hidden = false;
 
 // ---- Sharing: switch between the original data and what gets sent ----
 const choices = all('button', $('guard-bar'));
@@ -322,7 +408,9 @@ function browserName() {
   return [browser ?? 'Browser', system].filter(Boolean).join(' on ');
 }
 
+let factsWidth = 0;
 function drawFacts() {
+  factsWidth = innerWidth;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Unknown';
   const screenSize = `${innerWidth} × ${innerHeight}`;
   const typed = $('try-in').value.trim();
@@ -349,42 +437,83 @@ function drawFacts() {
 
 let stage = 0; // 0: your visit, 1: the check, 2: what the other person sees
 let resume = true;
+let checkedAt = 0;
 function showStage(next) {
-  if (next === 1) {
+  if (next > 0 && stage === 0) {
     resume = visit.on;
     setRecording(false);
-    drawFacts();
     $('visit-hidden').textContent = `${$('visit-facts').querySelectorAll('mark').length} details hidden.`;
     const { clicks } = visit;
     const clicked = clicks ? `clicked ${clicks === 1 ? 'once' : `${clicks} times`}` : "didn't click anything";
     $('visit-told').textContent = `They can tell you spent longest on ${longestPart().words} and ${clicked}. They can't tell which browser you use or what time zone you're in.`;
   }
+  const back = next === 0 && stage > 0;
   stage = next;
   $('visit').classList.toggle('checked', stage > 0);
   $('visit').classList.toggle('shared', stage === 2);
   all('.says p', $('visit')).forEach((text, i) => text.classList.toggle('on', i === stage));
   $('visit-next').textContent = ['Share this visit', 'See their side', 'Back to your visit'][stage];
   $('visit-place').textContent = ['live', 'not sent', 'preview'][stage];
-  if (stage === 0) setRecording(resume);
+  if (back) {
+    setRecording(resume);
+    if (factsWidth !== innerWidth) drawFacts();
+  }
 }
 
 // Crossing to the other side: one line passes over the screen and the same
-// visit carries on behind it, as the other person sees it.
-function cross(next) {
-  const change = () => {
-    showStage(next);
-    drawTrail();
-    follow(performance.now());
-  };
-  if (calm || !document.startViewTransition) return change();
-  document.documentElement.classList.add('crossing');
-  document.documentElement.classList.toggle('returning', next === 0);
-  document.startViewTransition(change).finished.finally(() => document.documentElement.classList.remove('crossing', 'returning'));
+// visit carries on behind it, as the other person sees it. Pressing again on
+// the way turns the line round.
+let crossing = null;
+const still = (on) => $('visit').classList.toggle('still', on);
+function swap(next) {
+  showStage(next);
+  drawTrail();
+  follow(performance.now());
 }
-$('visit-next').addEventListener('click', (event) => {
-  if (event.detail > 1) return; // a double click should not skip the check
-  if (stage === 0) showStage(1);
-  else cross(stage === 1 ? 2 : 0);
+function cross(next) {
+  if (calm || !document.startViewTransition) return swap(next);
+  const root = document.documentElement;
+  const trip = { from: next === 2 ? 0 : 2, lines: [], turned: false };
+  crossing = trip;
+  root.classList.add('crossing');
+  root.classList.toggle('returning', next === 0);
+  still(true); // the line does the moving, so nothing else should
+  const transition = document.startViewTransition(() => swap(next));
+  transition.ready.then(() => {
+    trip.lines = document.getAnimations().filter(({ animationName }) => animationName === 'come' || animationName === 'leave');
+    if (trip.turned) trip.lines.forEach((line) => line.reverse());
+    // Turned round: put the first side back just before the picture of it goes
+    trip.lines[0]?.finished.then(() => {
+      if (!trip.turned) return;
+      still(false);
+      swap(trip.from);
+    }, () => {});
+  }, () => {});
+  transition.finished.finally(() => {
+    crossing = null;
+    root.classList.remove('crossing', 'returning');
+    still(false);
+  });
+}
+function turnRound() {
+  crossing.turned = !crossing.turned;
+  crossing.lines.forEach((line) => line.reverse());
+}
+// While the line moves, the browser gives every mouse press to the page itself,
+// so check if it was on the button
+document.addEventListener('pointerdown', ({ target, clientX: x, clientY: y }) => {
+  if (!crossing || target !== document.documentElement) return;
+  const { left, right, top, bottom } = $('visit-next').getBoundingClientRect();
+  if (x >= left && x <= right && y >= top && y <= bottom) turnRound();
+});
+$('visit-next').addEventListener('click', () => {
+  if (crossing) turnRound();
+  else if (stage === 0) {
+    checkedAt = performance.now();
+    showStage(1);
+  } else if (stage === 2 || performance.now() - checkedAt > 400) { // a double click should not skip the check
+    cross(stage === 1 ? 2 : 0);
+  }
 });
 $('visit-cancel').addEventListener('click', () => {
   showStage(0);

@@ -20,7 +20,7 @@ def test_local_links_and_files_exist():
 
 def test_every_sample_step_has_details():
     html = (WEB / "index.html").read_text()
-    steps = re.findall(r'data-step="(\w+)"', html)
+    steps = re.findall(r'data-step="([\w-]+)"', html)
     assert steps
     for step in steps:
         assert f'id="step-{step}"' in html, step
