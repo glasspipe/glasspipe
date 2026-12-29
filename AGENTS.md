@@ -24,7 +24,7 @@ Built by Jonathan as a session-based portfolio project (started April 27, 2026).
 - **Version:** 0.2.0, published to PyPI on 2026-07-07.
 - **In progress:** the 2026 refresh, on local branch `feat/refresh-2026`. It is
   not pushed, because pushing `main` deploys the live site.
-- **What works:** SDK, local dashboard (search, status and version filters,
+- **What works:** SDK (async, streaming, tool requests), local dashboard (search, status and version filters,
   comparing two runs, warnings and cost that update while a run is going, replay),
   sharing with a redacted preview and delete tokens, public
   trace pages with view counts, website, `glasspipe demo`, CI tests.
@@ -33,8 +33,8 @@ Built by Jonathan as a session-based portfolio project (started April 27, 2026).
 - **Live demo traces:** glasspipe.dev/t/7sq3QX and glasspipe.dev/t/TyvF6u, linked
   from the website and README. They only outlive 30 days while
   GLASSPIPE_PINNED_TRACES=7sq3QX,TyvF6u is set on the deployment.
-  On 2026-12-29 both returned 500, as did every route that reads the database,
-  while `/health` worked. See "Verification" in docs/DEPLOYMENT.md.
+  On 2026-12-29 both returned 500 on the live site, as did every route that reads
+  the database. The fix is on the refresh branch. See "Verification" in docs/DEPLOYMENT.md.
 - **Hosting:** ONE Vercel project (glasspipe.dev) serves both the website
   (packages/web) and the Flask share API (as a function, via api/index.py), with
   Postgres on Supabase. It is connected to GitHub, so pushes to main deploy
@@ -76,6 +76,7 @@ glasspipe/                          ← repo root, ~/Desktop/Projects/glasspipe
     │   └── src/glasspipe/
     │       ├── __init__.py         ← exports: trace, span, redact, detect
     │       ├── trace.py            ← @trace decorator + span() context manager
+    │       ├── pricing.py          ← the only place AI prices live
     │       ├── storage.py          ← SQLAlchemy models + DB write functions
     │       ├── redact.py           ← finds and hides secrets
     │       ├── share.py            ← prepare_share/share_run → glasspipe.dev/v1/share
@@ -138,7 +139,7 @@ Note: there is no packages/dashboard — the dashboard ships inside the SDK
 ❌ Browser extension
 ```
 
-Approved 2026-12-29 and no longer off limits: async support, streaming response
+Built in the refresh and no longer off limits: async support, streaming response
 capture, and phone layouts for the website and shared trace pages.
 
 If a feature isn't in the current session plan, ASK before adding it.

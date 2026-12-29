@@ -108,7 +108,7 @@ Your trace is waiting at `http://localhost:3000`.
 
 ## Auto-instrumentation
 
-Inside a `@trace` function, GlassPipe automatically records calls made with OpenAI's `chat.completions.create` and Anthropic's `messages.create`. No extra code needed:
+Inside a `@trace` function, GlassPipe automatically records calls made with OpenAI's `chat.completions` and `responses`, and Anthropic's `messages`. No extra code needed:
 
 ```python
 import openai
@@ -129,7 +129,10 @@ What gets captured automatically:
 - Prompt and completion tokens
 - Cost in USD, for models GlassPipe knows the price of
 - Latency
-- The messages you sent and the text that came back
+- The messages you sent and the text that came back, including streamed answers
+- Which tools the model asked for, and what it passed to them
+
+This works in regular and `async` functions. When you stream from OpenAI, GlassPipe also asks OpenAI for the token counts, because they aren't sent otherwise. Your program doesn't see the difference.
 
 ---
 
@@ -199,7 +202,7 @@ Honest comparison. Pick the right tool for the job.
 | Runs on your computer     | Yes            | With Docker      | Self-hosted plan |
 | Team workspaces           | No             | Yes              | Yes              |
 | Production monitoring     | No             | Yes              | Yes              |
-| Async support             | No             | Yes              | Yes              |
+| Async support             | Yes            | Yes              | Yes              |
 | Price                     | Free, OSS      | Free tier + paid | Free tier + paid |
 
 ---
@@ -208,8 +211,6 @@ Honest comparison. Pick the right tool for the job.
 
 We'd rather you know now than discover it ten minutes in. v1 is intentionally minimal. It does **not**:
 
-- Support async Python (regular functions only)
-- Capture the text, tokens or cost of streaming responses
 - Auto-instrument LangChain (raw OpenAI and Anthropic SDKs only)
 - Support languages other than Python
 - Provide team accounts, alerting, or production monitoring
