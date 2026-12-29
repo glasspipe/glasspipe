@@ -1,41 +1,17 @@
-{% from "_macros.html" import block, status %}
-{% if span %}
-<h3>{{ span.name }}{% if span.status != 'ok' %} {{ status(span.status) }}{% endif %}</h3>
-<p class="soft">{{ KIND_NAMES.get(span.kind, 'Step') }}{% if usage and usage.model %}, {{ usage.model }}{% endif %}</p>
-<dl>
-  <div><dt>Time</dt><dd>{{ duration_ms | duration if duration_ms is not none else 'running' }}</dd></div>
-  <div><dt>Started at</dt><dd>{{ start_ms | duration }}</dd></div>
-  {% if usage and usage.tokens %}
-  <div><dt>Tokens in</dt><dd>{{ '{:,}'.format(usage.tokens_in) }}</dd></div>
-  <div><dt>Tokens out</dt><dd>{{ '{:,}'.format(usage.tokens_out) }}</dd></div>
-  <div><dt>Cost</dt><dd>{{ usage.cost | cost }}</dd></div>
-  {% endif %}
-</dl>
+{% from "_macros.html" import block, icon %}
+<h3>{{ span.name }}</h3>
+<p class="soft">
+  {{ KIND_NAMES.get(span.kind, 'Step') }}{% if usage and usage.model %} to {{ usage.model }}{% endif %}.{{ ' ' }}
+  {% if duration_ms is none %}Still running.{% else %}Took {{ duration_ms | duration }}{% if usage and usage.cost is none %}, price unknown{% elif usage and usage.cost %} and cost {{ usage.cost | cost }}{% endif %}.{% endif %}{{ ' ' }}
+  {% if usage and usage.tokens %}Read {{ '{:,}'.format(usage.tokens_in) }} tokens and wrote {{ '{:,}'.format(usage.tokens_out) }}.{% endif %}{{ ' ' }}
+  {% if context and context.percent >= 50 %}<b>That filled {{ '%.0f' % context.percent }}% of what this model can read at once.</b>{% endif %}
+</p>
 {% if span.error_message %}
-<div class="problem"><b>Error</b><pre>{{ span.error_message }}</pre></div>
+<p class="failure"><b>Why it failed</b>{{ span.error_message }}</p>
 {% endif %}
-{% if context %}
-<div class="context">
-  <p>Used {{ '%.1f' % context.percent }}% of the {{ '{:,}'.format(context.limit) }} tokens this model can read at once</p>
-  <div><i style="width:{{ context.percent | round(1) }}%"></i></div>
-</div>
-{% endif %}
-{{ block('Input', input) }}
-{{ block('Output', output) }}
+{{ block('What went in', input) }}
+{{ block('What came out', output) }}
 {% if input is none and output is none and not span.error_message %}
-<p class="soft none">{% if span.status == 'running' %}This step hasn't finished yet.{% else %}Nothing was recorded here. Call <code>.record(input=..., output=...)</code> inside the span to see it.{% endif %}</p>
+<p class="soft none">{% if span.status == 'running' %}Nothing to show yet.{% else %}Nothing was recorded here. Call <code>.record(input=..., output=...)</code> inside the span to see it.{% endif %}</p>
 {% endif %}
-{% if metadata %}{{ block('More details', metadata) }}{% endif %}
-{% else %}
-<h3>{{ run.name }}</h3>
-<p class="soft">The whole run</p>
-<dl>
-  <div><dt>Started</dt><dd>{{ run.started_at | when }}</dd></div>
-  <div><dt>Ended</dt><dd>{% if run.ended_at %}{{ run.ended_at | when }}{% else %}running{% endif %}</dd></div>
-</dl>
-{% if run.error_message %}
-<div class="problem"><b>Error</b><pre>{{ run.error_message }}</pre></div>
-{% endif %}
-{{ block('Run ID', run.id) }}
-{% if metadata %}{{ block('More details', metadata) }}{% endif %}
-{% endif %}
+{% if metadata %}<details><summary>Extra details</summary>{{ block('', metadata) }}</details>{% endif %}

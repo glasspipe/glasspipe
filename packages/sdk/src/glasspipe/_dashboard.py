@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -94,15 +95,6 @@ def format_duration(ms) -> str:
     return f"{minutes // 60}h {minutes % 60:02d}m"
 
 
-@app.template_filter("tick")
-def format_tick(ms) -> str:
-    if ms == 0:
-        return "0"
-    if ms < 1000:
-        return f"{ms:g}ms"
-    return f"{ms / 1000:g}s" if ms < 60_000 else f"{ms / 60_000:.3g}m"
-
-
 @app.template_filter("cost")
 def format_cost(value) -> str:
     if value is None:
@@ -124,7 +116,31 @@ def format_when(moment, style="time") -> str:
     local = data.as_utc(moment).astimezone()
     if style == "full":
         return f"{local.day} {local:%B %Y, %H:%M:%S}"
+    if style == "ago":
+        minutes = int((datetime.now(timezone.utc) - data.as_utc(moment)).total_seconds() // 60)
+        if minutes < 1:
+            return "just now"
+        if minutes < 60:
+            return f"{minutes} min ago"
+        return f"{local:%H:%M}"
     return f"{local:%H:%M:%S}"
+
+
+def describe_run(run: dict) -> str:
+    """One run of the list, in a sentence."""
+    if run["status"] == "running":
+        if run["warnings"]:
+            return run["warnings"][0]["message"]
+        doing = f"on {run['last_step']}" if run["last_step"] else "no steps yet"
+        return f"Running for {format_duration(run['duration_ms'])}, {doing}"
+    if run["status"] == "error":
+        place = f"Stopped at {run['failed_step']}" if run["failed_step"] else "Failed"
+        return f"{place}: {run['error']}" if run["error"] else place
+    steps = f"{run['steps']} step{'' if run['steps'] == 1 else 's'}"
+    text = f"Did {steps} in {format_duration(run['duration_ms'])}" if run["steps"] else f"Finished in {format_duration(run['duration_ms'])}"
+    if run["usage"]["cost"]:
+        text += f" for {'at least ' if run['usage']['unpriced'] else ''}{format_cost(run['usage']['cost'])}"
+    return text
 
 
 @app.template_filter("pretty")
@@ -164,8 +180,16 @@ def as_messages(value) -> list[dict] | None:
     return result
 
 
+@app.template_test("simple")
+def is_simple(value) -> bool:
+    """A short set of names and values, readable without showing it as code."""
+    return isinstance(value, dict) and 0 < len(value) <= 8 and all(
+        v is None or isinstance(v, (str, int, float, bool)) for v in value.values()
+    )
+
+
 KIND_NAMES = {"llm": "AI call", "tool": "Tool", "agent": "Agent", "custom": "Step"}
-app.jinja_env.globals["KIND_NAMES"] = KIND_NAMES
+app.jinja_env.globals.update(KIND_NAMES=KIND_NAMES, describe_run=describe_run)
 
 
 # ---------------------------------------------------------------------------
@@ -190,17 +214,25 @@ def _run_list():
         "q": request.args.get("q", "").strip(),
         "status": request.args.get("status", ""),
         "version": request.args.get("version", ""),
+        "agent": request.args.get("agent", ""),
     }
     show = min(max(request.args.get("show", data.PAGE_SIZE, type=int), 1), 2000)
-    runs = data.load_runs(filters["q"], filters["status"], filters["version"], show)
+    runs = data.load_runs(filters["q"], filters["status"], filters["version"], filters["agent"], show)
     filters = {k: v for k, v in filters.items() if v}
+    # The newest agent whose latest run failed goes on top, where nobody can miss it
+    latest = {}
+    for day in runs["days"]:
+        for run in day["runs"]:
+            latest.setdefault(run["name"], run)
     context = {
-        **runs, "filters": filters,
+        **runs, "filters": filters, "side": data.load_sidebar(),
+        "alert": None if filters else next((r for r in latest.values() if r["status"] == "error"), None),
         "here": url_for("index", **filters, **({"show": show} if show != data.PAGE_SIZE else {})),
         "older": url_for("index", **filters, show=show + data.PAGE_SIZE),
     }
-    part = render_template("_runs.html", **context)
-    return context, part, hashlib.sha256(part.encode()).hexdigest()[:16]
+    part = render_template("_runs.html", **context, refresh_sidebar=_wants_part())
+    seen = hashlib.sha256(json.dumps([runs, context["side"]], default=str).encode()).hexdigest()[:16]
+    return context, part, seen
 
 
 @app.route("/")
@@ -224,29 +256,23 @@ def run_detail(run_id):
         run = _run_or_404(session, run_id)
         steps, total = data.load_steps(session, run)
         first = data.mark_steps(steps, run.status != "running")
-        picked = request.args.get("step") or first or "run"
-        details = _step_context(session, picked) if picked != "run" else None
+        picked = request.args.get("step") or first
+        details = _step_context(session, picked) if picked else None
         if details is None or details["span"].run_id != run.id:
-            picked, details = "run", {"run": run, "metadata": data.parse_object(run.metadata_json)}
+            picked = details = None
 
         usages = [s["usage"] for s in steps if s["usage"]]
         names = {s["id"]: s["name"] for s in steps}
         return render_template(
             "run_detail.html",
-            run=run, steps=steps, total_ms=total, ticks=data.axis_ticks(total),
+            run=run, steps=steps, total_ms=total, side=data.load_sidebar(),
             usage=data.total_usage(usages), names=names, picked=picked,
             calls=sorted((s for s in steps if s["usage"]), key=lambda s: -(s["usage"]["cost"] or 0)),
-            kinds=[k for k in ("llm", "tool", "agent", "custom") if any(s["kind"] == k for s in steps)],
+            culprit=next((s for s in steps if s.get("loud")), None),
+            previous=data.previous_run(session, run), metadata=data.parse_object(run.metadata_json),
             warnings=data.check_anomalies(run_id) if run.status == "running" else [],
             details=details,
         )
-
-
-@app.route("/run/<run_id>/about")
-def run_about(run_id):
-    with get_session() as session:
-        run = _run_or_404(session, run_id)
-        return render_template("_step.html", run=run, metadata=data.parse_object(run.metadata_json))
 
 
 def _step_context(session, span_id: str) -> dict | None:
@@ -281,22 +307,21 @@ def span_detail(span_id):
 @app.route("/compare")
 def compare():
     ids = [request.args.get("a"), request.args.get("b")]
-    if not all(ids):
-        return render_template("compare.html", error="Pick two runs in the list to compare them."), 400
-    if ids[0] == ids[1]:
-        return render_template("compare.html", error="Pick two different runs to compare."), 400
+    side = data.load_sidebar()
+    if not all(ids) or ids[0] == ids[1]:
+        return render_template("compare.html", side=side, error="Pick two different runs to compare"), 400
 
     with get_session() as session:
         sides = []
         for run_id in ids:
             run = session.get(Run, run_id)
             if run is None:
-                return render_template("compare.html", error="One of these runs has been deleted."), 404
+                return render_template("compare.html", side=side, error="One of these runs has been deleted"), 404
             steps, total = data.load_steps(session, run)
             usage = data.total_usage([s["usage"] for s in steps if s["usage"]])
             sides.append({"run": run, "steps": steps, "total_ms": total, "usage": usage})
-        a, b = sides
-        return render_template("compare.html", a=a, b=b, pairs=data.compare_steps(a["steps"], b["steps"]))
+        a, b = sorted(sides, key=lambda side: side["run"].started_at)
+        return render_template("compare.html", side=side, a=a, b=b, pairs=data.compare_steps(a["steps"], b["steps"]))
 
 
 # ---------------------------------------------------------------------------

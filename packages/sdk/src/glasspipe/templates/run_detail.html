@@ -1,110 +1,96 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status, totals %}
+{% from "_macros.html" import state, icon, block %}
 {% block title %}{{ run.name }}{% endblock %}
 {% block content %}
 <div id="run"{% if run.status == 'running' %} hx-get="/run/{{ run.id }}" hx-trigger="every 2s" hx-select="#run" hx-swap="outerHTML" data-live{% endif %} data-id="{{ run.id }}">
 <a class="back" href="/">All runs</a>
 <div class="head">
+  {{ state(run.status) }}
   <div>
-    <h1>{{ run.name }} {{ status(run.status) }}</h1>
-    <p class="soft">{{ run.started_at | when('full') }}{% if run.agent_version %}, version {{ run.agent_version }}{% endif %}</p>
+    <h1>{{ run.name }}{% if run.agent_version %} <span class="tag">{{ run.agent_version }}</span>{% endif %}</h1>
+    <p class="soft">
+      {{ run.started_at | when('full') }}.
+      {% if run.status == 'running' %}Running for {{ total_ms | duration }}.
+      {% else %}It took {{ total_ms | duration }}{% if usage.cost %} and cost {{ 'at least ' if usage.unpriced }}{{ usage.cost | cost }}{% endif %}.
+      {% endif %}
+      {% if culprit and culprit.mark == 'slowest' %}The slowest step was <b>{{ culprit.name }}</b>.{% endif %}
+    </p>
   </div>
-  {{ totals(usage, total_ms, steps | length) }}
   <div class="actions">
-    {% if run.status != 'running' and steps %}
-    <button type="button" class="quiet" id="replay">Replay</button>
-    {% endif %}
+    {% if run.status != 'running' and steps %}<button type="button" class="quiet" id="replay">Replay</button>{% endif %}
+    {% if previous and run.status != 'running' %}<a class="quiet" href="{{ url_for('compare', a=previous.id, b=run.id) }}">Compare with last time</a>{% endif %}
     <button type="button" class="button" hx-get="/share/preview/{{ run.id }}" hx-target="#dialog">Share</button>
   </div>
 </div>
 
-{% if run.error_message %}
-<div class="problem"><b>This run failed</b><pre>{{ run.error_message }}</pre></div>
+{% if run.status == 'error' %}
+<div class="alert"><span><b>It failed{% if culprit and culprit.mark == 'failed' %} at {{ culprit.name }}{% endif %}</b>{% if run.error_message %}<span>{{ run.error_message }}</span>{% endif %}</span></div>
+{% elif warnings %}
+<div class="alert"><span><b>This may need a look</b>{% for warning in warnings %}<span>{{ warning.message }}</span>{% endfor %}</span></div>
 {% endif %}
-{% for warning in warnings %}
-<div class="problem"><b>Worth a look</b><p>{{ warning.message }}</p></div>
-{% endfor %}
 
 <div class="tabs" role="tablist" aria-label="Run views">
-  <button type="button" role="tab" id="tab-timeline" aria-controls="view-timeline" aria-selected="true">Timeline</button>
-  <button type="button" role="tab" id="tab-cost" aria-controls="view-cost" aria-selected="false" tabindex="-1">Cost</button>
+  {% for name, label in [('steps', 'Steps'), ('cost', 'Cost'), ('about', 'About')] %}
+  <button type="button" role="tab" id="tab-{{ name }}" aria-controls="view-{{ name }}" aria-selected="{{ 'true' if loop.first else 'false' }}"{% if not loop.first %} tabindex="-1"{% endif %}>{{ label }}</button>
+  {% endfor %}
 </div>
 
-<div class="view layout" id="view-timeline" role="tabpanel" aria-labelledby="tab-timeline">
-  <div class="chart" id="chart" data-ms="{{ total_ms | round }}">
-    <div class="ticks" aria-hidden="true">
-      {% for tick in ticks %}<span style="left:{{ tick.at | round(3) }}%">{{ tick.ms | tick }}</span>{% endfor %}
-    </div>
-    <div class="playhead" aria-hidden="true"><i></i></div>
-    <div class="steps" id="steps">
-      <div class="pick" id="pick"></div>
-      <div class="row" data-id="run" data-depth="0">
-        <button type="button" class="step" hx-get="/run/{{ run.id }}/about" hx-target="#details" aria-pressed="{{ 'true' if picked == 'run' else 'false' }}">
-          <span class="label"><span>{{ run.name }}</span></span>
-          <span class="track"><i class="k-agent" style="left:0;width:100%;--s:0;--w:1"></i></span>
-          <b>{{ total_ms | duration }}</b>
-        </button>
-      </div>
+<div class="sheet" id="view-steps" role="tabpanel" aria-labelledby="tab-steps">
+  {% if steps %}
+  <div class="split">
+    <div class="chart" id="chart" data-ms="{{ total_ms | round }}">
+      <p class="columns" aria-hidden="true"><span>Step</span><span>Start of run</span><span>End</span><span>Took</span></p>
       {% for step in steps %}
-      <div class="row" data-id="{{ step.id }}" data-depth="{{ step.depth }}" style="--depth:{{ step.depth }}">
+      <div class="row" data-id="{{ step.id }}" data-depth="{{ step.depth }}" style="--depth:{{ step.depth - 1 }}">
         {% if step.has_children %}<button type="button" class="fold" aria-expanded="true" aria-label="Steps inside {{ step.name }}"></button>{% endif %}
-        <button type="button" class="step" hx-get="/span/{{ step.id }}" hx-target="#details" aria-pressed="{{ 'true' if picked == step.id else 'false' }}">
-          <span class="label" title="{{ step.name }}"><span>{{ step.name }}</span>{% if step.mark %} <em>{{ step.mark }}</em>{% elif step.status == 'running' %} <em>running</em>{% endif %}</span>
-          <span class="track"><i class="{{ 'k-failed' if step.loud else 'k-' + step.kind }}" style="left:{{ step.left }}%;width:{{ step.width }}%;--s:{{ (step.left / 100) | round(4) }};--w:{{ (step.width / 100) | round(4) }}"></i></span>
-          <b>{{ step.duration_ms | duration }}</b>
+        <button type="button" class="step{% if step.loud %} {{ step.mark }}{% endif %}" hx-get="/span/{{ step.id }}" hx-target="#details" aria-pressed="{{ 'true' if picked == step.id else 'false' }}">
+          <span class="label" title="{{ step.name }}">{{ icon(step.kind) }}<span>{{ step.name }}</span>{% if step.loud or step.status == 'error' %}<em>{{ step.mark }}</em>{% elif step.status == 'running' %}<em>running</em>{% endif %}</span>
+          <span class="track"><i style="left:{{ step.left }}%;width:{{ step.width }}%;--s:{{ (step.left / 100) | round(4) }};--w:{{ (step.width / 100) | round(4) }}"></i></span>
+          <span class="took">{{ step.duration_ms | duration }}</span>
         </button>
       </div>
       {% endfor %}
     </div>
-    {% if steps %}
-    <p class="legend">
-      {% for kind in kinds %}<i class="k-{{ kind }}"></i>{{ KIND_NAMES[kind] }}{% endfor %}
-      {% if steps | selectattr('mark', 'equalto', 'failed') | list %}<i class="k-failed"></i>Failed
-      {%- elif steps | selectattr('mark', 'defined') | list %}<i class="k-failed"></i>Slowest step{% endif %}
-    </p>
-    {% else %}
-    <p class="soft none">No steps were recorded inside this run. Use <code>span()</code> in your function, or call OpenAI or Anthropic, and they'll appear here.</p>
-    {% endif %}
+    <aside id="details" aria-label="Step details" aria-live="polite">
+      {% if details %}{% with span = details.span, metadata = details.metadata, input = details.input, output = details.output, usage = details.usage, context = details.context, duration_ms = details.duration_ms %}{% include "_step.html" %}{% endwith %}
+      {% else %}<p class="soft">Pick a step to see what went in and what came out.</p>{% endif %}
+    </aside>
   </div>
-  <svg class="link" id="link" aria-hidden="true"><path fill="none"/><circle r="7"/></svg>
-  <aside class="details" aria-label="Step details">
-    <button type="button" class="close" id="close" aria-label="Close details" title="Close">×</button>
-    <div id="details" aria-live="polite">{% with span = details.span, metadata = details.metadata %}{% set input = details.input %}{% set output = details.output %}{% set usage = details.usage %}{% set context = details.context %}{% set duration_ms = details.duration_ms %}{% set start_ms = details.start_ms %}{% include "_step.html" %}{% endwith %}</div>
-  </aside>
+  {% else %}
+  <div class="empty"><h2>No steps were recorded</h2><p>Use <code>span()</code> in your function, or call OpenAI or Anthropic, and each step shows up here.</p></div>
+  {% endif %}
 </div>
 
-<div class="view" id="view-cost" role="tabpanel" aria-labelledby="tab-cost" hidden>
+<div class="sheet pad" id="view-cost" role="tabpanel" aria-labelledby="tab-cost" hidden>
   {% if calls %}
-  {% if usage.cost %}
-  <div class="split" aria-hidden="true">
-    {% for call in calls[:8] if call.usage.cost %}
-    <div style="flex-grow:{{ call.usage.cost / usage.cost * 100 }}"><span>{{ call.name }}</span> <b>{{ '%.0f' % (call.usage.cost / usage.cost * 100) }}%</b></div>
-    {% endfor %}
-  </div>
-  {% endif %}
-  <table class="costs">
-    <thead><tr><th>AI call</th><th>Started by</th><th>Model</th><th class="n">Tokens in</th><th class="n">Tokens out</th><th class="n">Time</th><th class="n">Cost</th></tr></thead>
+  <h2>{% if usage.cost is none %}The cost is unknown{% else %}This run cost {{ 'at least ' if usage.unpriced }}{{ usage.cost | cost }}{% endif %}</h2>
+  {% if usage.unpriced %}<p class="soft">GlassPipe doesn't know the price of {{ usage.unpriced | join(', ') }}.</p>{% endif %}
+  <table>
+    <thead><tr><th>AI call</th><th>Model</th><th class="n">Tokens read</th><th class="n">Tokens written</th><th class="n">Cost</th></tr></thead>
     <tbody>
       {% for call in calls %}
       <tr>
-        <td>{{ call.name }}</td>
-        <td class="soft">{{ names.get(call.parent_id, run.name) }}</td>
+        <td><b>{{ call.name }}</b>{% if call.parent_id in names %} <span class="soft">in {{ names[call.parent_id] }}</span>{% endif %}</td>
         <td>{{ call.usage.model or 'unknown' }}</td>
         <td class="n">{{ '{:,}'.format(call.usage.tokens_in) }}</td>
         <td class="n">{{ '{:,}'.format(call.usage.tokens_out) }}</td>
-        <td class="n">{{ call.duration_ms | duration }}</td>
-        <td class="n">{{ call.usage.cost | cost }}</td>
+        <td class="n"><b>{{ call.usage.cost | cost }}</b></td>
       </tr>
       {% endfor %}
     </tbody>
-    <tfoot><tr><th colspan="3">Total</th><td class="n">{{ '{:,}'.format(usage.tokens_in) }}</td><td class="n">{{ '{:,}'.format(usage.tokens_out) }}</td><td></td><td class="n">{{ usage.cost | cost }}{% if usage.unpriced and usage.cost %}+{% endif %}</td></tr></tfoot>
   </table>
-  {% if usage.unpriced %}
-  <p class="soft">GlassPipe doesn't know the price of {{ usage.unpriced | join(', ') }}, so the real total is higher.</p>
-  {% endif %}
   {% else %}
-  <div class="empty"><h2>No AI calls in this run</h2><p>Calls to OpenAI and Anthropic show up here with their tokens and cost.</p></div>
+  <div class="empty"><h2>No AI calls in this run</h2><p>Calls to OpenAI and Anthropic show up here with what they cost.</p></div>
   {% endif %}
+</div>
+
+<div class="sheet pad" id="view-about" role="tabpanel" aria-labelledby="tab-about" hidden>
+  <dl class="facts">
+    <div><dt>Started</dt><dd>{{ run.started_at | when('full') }}</dd></div>
+    <div><dt>Ended</dt><dd>{% if run.ended_at %}{{ run.ended_at | when('full') }}{% else %}still running{% endif %}</dd></div>
+    <div><dt>Run ID</dt><dd>{{ run.id }}</dd></div>
+  </dl>
+  {% if metadata %}{{ block('Extra details', metadata) }}{% endif %}
 </div>
 </div>
 {% endblock %}

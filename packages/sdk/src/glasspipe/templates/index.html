@@ -1,25 +1,21 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="head">
-  <h1>Runs</h1>
-  <form class="filters" id="filters" role="search" action="/" hx-get="/" hx-trigger="input delay:200ms, submit" hx-target="#runs" hx-swap="outerHTML" hx-sync="#runs:replace" hx-push-url="true">
-    <input type="search" name="q" value="{{ filters.q or '' }}" placeholder="Search names, steps and errors" aria-label="Search all runs" autocomplete="off">
-    <fieldset class="switch">
-      <legend class="hidden">Show</legend>
-      {% for value, label in [('', 'All'), ('error', 'Failed'), ('running', 'Running')] %}
-      <label><input type="radio" name="status" value="{{ value }}"{% if (filters.status or '') == value %} checked{% endif %}><span>{{ label }}</span></label>
-      {% endfor %}
-    </fieldset>
+  <h1>{{ filters.agent or {'error': 'Failed runs', 'running': 'Running now'}.get(filters.status, 'Runs') }}</h1>
+  <form id="filters" role="search" action="/" hx-get="/" hx-trigger="input delay:200ms, submit" hx-target="#runs" hx-swap="outerHTML" hx-sync="#runs:replace" hx-push-url="true">
+    <input type="search" name="q" value="{{ filters.q or '' }}" placeholder="Search" aria-label="Search names, steps and errors" autocomplete="off">
     {% if versions %}
     <select name="version" aria-label="Version">
-      <option value="">All versions</option>
+      <option value="">Any version</option>
       {% for v in versions %}
       <option{% if filters.version == v %} selected{% endif %}>{{ v }}</option>
       {% endfor %}
     </select>
     {% endif %}
+    <input type="hidden" name="status" value="{{ filters.status or '' }}">
+    <input type="hidden" name="agent" value="{{ filters.agent or '' }}">
   </form>
-  <button type="button" class="quiet" hx-post="/runs/clear" hx-confirm="Delete every run? This can't be undone." hx-target="#runs" hx-swap="outerHTML">Delete all</button>
+  {% if total > 1 %}<button type="button" class="quiet" id="compare-start" aria-pressed="false">Compare</button>{% endif %}
 </div>
 
 <div id="runs-seen" data-seen="{{ seen }}" hidden></div>
@@ -28,6 +24,6 @@
 <div class="compare-bar" id="compare-bar" hidden>
   <span id="compare-text" aria-live="polite"></span>
   <a class="button" id="compare-link" href="/compare">Compare</a>
-  <button type="button" class="quiet" id="compare-clear">Clear</button>
+  <button type="button" class="quiet" id="compare-clear">Cancel</button>
 </div>
 {% endblock %}

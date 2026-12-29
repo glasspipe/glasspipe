@@ -14,13 +14,11 @@
   <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
 </head>
 <body>
-  <header class="bar">
-    <a class="brand" href="/">
-      <img class="light-only" src="{{ url_for('static', filename='logo-on-light.svg') }}" alt="" width="34" height="33">
-      <img class="dark-only" src="{{ url_for('static', filename='logo-on-dark.svg') }}" alt="" width="34" height="33">
-      glasspipe dashboard</a>
-    <button type="button" class="quiet" id="theme"><span class="light-only">Dark</span><span class="dark-only">Light</span> mode</button>
-  </header>
+  <aside class="side">
+    <a class="brand" href="/"><img src="{{ url_for('static', filename='logo-on-dark.svg') }}" alt="" width="36" height="35"> glasspipe</a>
+    {% include "_side.html" %}
+    <button type="button" id="theme"><span class="light-only">Dark</span><span class="dark-only">Light</span> mode</button>
+  </aside>
   <main>
     {% block content %}{% endblock %}
   </main>

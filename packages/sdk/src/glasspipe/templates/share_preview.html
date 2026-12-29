@@ -1,6 +1,6 @@
-{% from "_macros.html" import status %}
+{% from "_macros.html" import state, icon %}
 {% macro part(label, value) %}
-{% if value is not none %}<section class="data"><h4>{{ label }}</h4><pre>{{ value | redacted_json }}</pre></section>{% endif %}
+{% if value is not none %}<section class="data"><h4>{{ label }}</h4><pre class="box">{{ value | redacted_json }}</pre></section>{% endif %}
 {% endmacro %}
 <dialog aria-labelledby="dialog-title">
   <h2 id="dialog-title">Review before sharing</h2>
@@ -9,15 +9,15 @@
     No tool catches everything, so read this first. It is exactly what will be sent.
   </p>
   <div class="review" tabindex="0">
-    <h3>{{ run.name }} {{ status(run.status) }}</h3>
+    <h3>{{ state(run.status) }} {{ run.name }}</h3>
     {{ part('Error', run.error_message) }}
     {% for sp in spans %}
     <article>
-      <h3>{{ sp.name }}{% if sp.status == 'error' %} {{ status(sp.status) }}{% endif %}</h3>
-      <p class="soft">{{ KIND_NAMES.get(sp.kind, 'Step') }}{% if sp.input is none and sp.output is none and sp.metadata is none %}, nothing recorded{% endif %}</p>
-      {{ part('Input', sp.input) }}
-      {{ part('Output', sp.output) }}
-      {{ part('More details', sp.metadata) }}
+      <h3>{{ icon(sp.kind) }} {{ sp.name }}{% if sp.status == 'error' %} <em>failed</em>{% endif %}</h3>
+      {% if sp.input is none and sp.output is none and sp.metadata is none %}<p class="soft">Nothing recorded</p>{% endif %}
+      {{ part('What went in', sp.input) }}
+      {{ part('What came out', sp.output) }}
+      {{ part('Extra details', sp.metadata) }}
     </article>
     {% else %}
     <p class="soft">This run has no steps.</p>

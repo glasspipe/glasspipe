@@ -1,11 +1,11 @@
 <dialog class="small" aria-labelledby="dialog-title">
   <h2 id="dialog-title">Your link is ready</h2>
   <p>Anyone with this link can see the run. It works for 30 days.</p>
-  <section class="data"><h4>Link<button type="button" class="copy" data-copy>Copy</button></h4><pre>{{ url }}</pre></section>
+  <section class="data"><h4>Link<button type="button" class="copy" data-copy>Copy</button></h4><pre class="box" data-text>{{ url }}</pre></section>
   {% if delete_token %}
   <details>
     <summary>Delete token: save this if you may want to remove the link early</summary>
-    <section class="data"><h4>Run this to remove it<button type="button" class="copy" data-copy>Copy</button></h4><pre>curl -X DELETE "{{ url | replace('/t/', '/v1/trace/') }}?token={{ delete_token }}"</pre></section>
+    <section class="data"><h4>Run this to remove it<button type="button" class="copy" data-copy>Copy</button></h4><pre class="box" data-text>curl -X DELETE "{{ url | replace('/t/', '/v1/trace/') }}?token={{ delete_token }}"</pre></section>
   </details>
   {% endif %}
   <form method="dialog" class="actions"><button class="quiet">Close</button><a class="button" href="{{ url }}" target="_blank" rel="noopener">Open the link</a></form>

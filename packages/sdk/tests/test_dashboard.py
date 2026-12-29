@@ -52,7 +52,8 @@ def test_version_filter_and_badges(client):
     filtered = client.get("/?version=v1.2.0").get_data(as_text=True)
     assert "v1.2.0" in filtered
     # support_agent runs are untagged, so they disappear under the filter
-    assert "support_agent" not in filtered
+    listed = filtered[filtered.index('id="runs"'):]
+    assert "research_agent" in listed and "support_agent" not in listed
 
 
 def test_delete_run_returns_partial_not_full_page(client):
@@ -124,10 +125,10 @@ def test_search_covers_every_run_and_step(client):
     for i in range(25):
         _add_run(f"r{i}", [(f"s{i}", None, "send_100%_refund" if i == 24 else "x", "tool", 0, 1, {})], ago_days=i + 1)
     page = client.get("/").get_data(as_text=True)
-    assert "Showing 20 of 29 runs" in page and "/run/r24" not in page
+    assert "Showing 20 of 29" in page and "/run/r24" not in page
     assert "/run/r24" in client.get("/?show=40").get_data(as_text=True)
     found = client.get("/?q=100%25_REF").get_data(as_text=True)
-    assert "/run/r24" in found and "1 run\n" in found
+    assert "/run/r24" in found and found.count('class="run"') == 1
     assert "No runs match" in client.get("/?q=1_0").get_data(as_text=True)  # _ is not a wildcard
     assert "/run/r" not in client.get("/?status=error").get_data(as_text=True)
 
@@ -158,6 +159,8 @@ def test_opens_on_the_step_where_the_failure_began(client):
         ("inner", "outer", "search_rooms", "tool", 1, 2, bad),
     ], status="error", error_message="outer")
     html = client.get("/run/fail").get_data(as_text=True)
+    assert "It failed at search_rooms" in html
+    assert "Stopped at search_rooms: outer" in client.get("/").get_data(as_text=True)
     details = html[html.index('id="details"'):html.index('id="view-cost"')]
     assert "search_rooms" in details and "no rooms left" in details
 
@@ -169,15 +172,15 @@ def test_unknown_price_is_not_shown_as_free(client):
                        ("p2", None, "two", "llm", 1, 1, {"metadata_json": unknown})])
     html = client.get("/run/price").get_data(as_text=True)
     assert "know the price of my-model" in html
-    assert "$2.50" in html
-    assert "<dd>unknown</dd>" in client.get("/span/p2").get_data(as_text=True)
+    assert "This run cost at least $2.50" in html
+    assert "price unknown" in client.get("/span/p2").get_data(as_text=True)
 
 
 @pytest.mark.parametrize("stored", ['"plain text"', "not json", "[1, 2]", "5", "null", ""])
 def test_unusual_details_never_break_a_page(client, stored):
     _add_run("odd", [("o1", None, "call", "llm", 0, 1, {"metadata_json": stored, "input_json": stored})],
              metadata_json=stored)
-    for url in ("/", "/run/odd", "/run/odd/about", "/span/o1", "/share/preview/odd"):
+    for url in ("/", "/run/odd", "/span/o1", "/share/preview/odd"):
         assert client.get(url).status_code == 200, url
 
 
@@ -198,10 +201,36 @@ def test_compare_pairs_steps_and_names_the_differences(client):
                      ("2b", None, "fetch", "tool", 5, 1, {})], seconds=6)
     html = client.get("/compare?a=one&b=two").get_data(as_text=True)
     assert "3.00s slower" in html
-    assert html.count("only in A") == 1 and html.count("only in B") == 1
+    assert html.count("only in the earlier run") == 1 and html.count("only in the later run") == 1
     assert html.index("biggest change") < html.index("check")
     assert client.get("/compare?a=one&b=one").status_code == 400
     assert client.get("/compare?a=one&b=nope").status_code == 404
+
+
+def test_compare_does_not_praise_a_failed_run_for_being_fast(client):
+    _add_run("bad", seconds=1, status="error", ago_days=1)
+    _add_run("good", seconds=9)
+    html = client.get("/compare?a=good&b=bad").get_data(as_text=True)  # any order works
+    assert "The earlier run failed, the later one worked" in html
+    assert "slower" not in html
+
+
+def test_sidebar_counts_runs_and_filters_by_agent(client):
+    client.post("/runs/clear")
+    _add_run("s0", name="calm")
+    _add_run("s1", name="odd & <agent>", status="error", error_message="broke")
+    page = client.get("/").get_data(as_text=True)
+    assert "odd &amp; &lt;agent&gt; failed" in page  # the newest failure is on top
+    only = client.get("/", query_string={"agent": "odd & <agent>"}).get_data(as_text=True)
+    assert only.count('class="run"') == 1 and "/run/s1" in only
+    refresh = client.get("/", headers={"HX-Request": "true"}).get_data(as_text=True)
+    assert 'hx-swap-oob="true"' in refresh and "<html" not in refresh
+
+
+def test_an_agent_that_works_again_is_no_longer_an_alert(client):
+    _add_run("f", name="flaky", status="error", ago_days=1, error_message="broke")
+    _add_run("w", name="flaky")
+    assert "flaky failed" not in client.get("/").get_data(as_text=True)
 
 
 @pytest.mark.parametrize("ms, text", [
@@ -223,7 +252,7 @@ def test_costs_read_naturally(dollars, text):
 def test_run_detail_and_span_detail(client):
     ids = _run_ids(client)
     detail = client.get(f"/run/{ids[0]}").get_data(as_text=True)
-    assert "Timeline" in detail
+    assert "What went in" in detail
 
     from glasspipe.storage import get_session, Span
     from sqlalchemy import select

@@ -1,62 +1,44 @@
-{% from "_macros.html" import status %}
+{% from "_macros.html" import state %}
 <div id="runs" hx-get="{{ here }}" hx-trigger="every 3s" hx-swap="outerHTML">
+{% if alert %}
+<a class="alert" href="/run/{{ alert.id }}">
+  <span><b>{{ alert.name }} failed{% if alert.failed_step %} at {{ alert.failed_step }}{% endif %}</b>
+  {% if alert.error %}<span>{{ alert.error }}</span>{% endif %}</span>
+  <span class="button">See what happened</span>
+</a>
+{% endif %}
 {% if days %}
-<table class="runs">
-  <thead>
-    <tr>
-      <th><span class="hidden">Compare</span></th>
-      <th>Run</th>
-      <th>Status</th>
-      <th class="shape">Steps over time</th>
-      <th class="n">Steps</th>
-      <th class="n">Time</th>
-      <th class="n">Tokens</th>
-      <th class="n">Cost</th>
-      <th class="n">Started</th>
-      <th><span class="hidden">Delete</span></th>
-    </tr>
-  </thead>
-  {% for day in days %}
-  <tbody>
-    <tr class="day"><th colspan="10" scope="rowgroup">{{ day.label }}</th></tr>
-    {% for run in day.runs %}
-    <tr class="run">
-      <td class="pickbox"><input type="checkbox" data-run="{{ run.id }}" aria-label="Compare {{ run.name }}, {{ run.started_at | when }}"></td>
-      <td class="name">
-        <a href="/run/{{ run.id }}">{{ run.name }}</a>{% if run.version %} <span class="version">{{ run.version }}</span>{% endif %}
-        {% if run.error %}<span class="error" title="{{ run.error }}">{{ run.error }}</span>{% endif %}
-        {% for warning in run.warnings %}<span class="error">{{ warning.message }}</span>{% endfor %}
-      </td>
-      <td>{{ status(run.status) }}</td>
-      <td class="shape"><div class="mini" aria-hidden="true">
-        {%- for bar in run.bars %}<i class="k-{{ bar.kind }}" style="left:{{ bar.left }}%;width:{{ bar.width }}%"></i>{% endfor -%}
-      </div></td>
-      <td class="n">{{ run.steps }}</td>
-      <td class="n">{{ run.duration_ms | duration }}</td>
-      <td class="n">{% if run.usage.tokens %}{{ '{:,}'.format(run.usage.tokens) }}{% endif %}</td>
-      <td class="n">{% if run.usage.tokens or run.usage.cost %}{{ run.usage.cost | cost }}{% if run.usage.unpriced and run.usage.cost %}+{% endif %}{% endif %}</td>
-      <td class="n">{{ run.started_at | when }}</td>
-      <td class="remove"><button type="button" aria-label="Delete {{ run.name }}, {{ run.started_at | when }}" title="Delete" hx-delete="{{ url_for('delete_run', run_id=run.id, **filters) }}" hx-confirm="Delete this run of {{ run.name }}? This can't be undone." hx-target="#runs" hx-swap="outerHTML">×</button></td>
-    </tr>
-    {% endfor %}
-  </tbody>
+{% for day in days %}
+<h2 class="day">{{ day.label }}</h2>
+<ul class="sheet runs">
+  {% for run in day.runs %}
+  <li class="run">
+    <input type="checkbox" data-run="{{ run.id }}" aria-label="Compare {{ run.name }}, {{ run.started_at | when }}">
+    {{ state(run.status, run.warnings) }}
+    <div>
+      <a href="/run/{{ run.id }}">{{ run.name }}</a>{% if run.version %} <span class="tag">{{ run.version }}</span>{% endif %}
+      <p>{{ describe_run(run) }}</p>
+    </div>
+    <time title="{{ run.started_at | when('full') }}">{{ run.started_at | when('ago') }}</time>
+    <button type="button" class="remove" aria-label="Delete {{ run.name }}, {{ run.started_at | when }}" title="Delete" hx-delete="{{ url_for('delete_run', run_id=run.id, **filters) }}" hx-confirm="Delete this run of {{ run.name }}? This can't be undone." hx-target="#runs" hx-swap="outerHTML">×</button>
+  </li>
   {% endfor %}
-</table>
+</ul>
+{% endfor %}
 <p class="more">
   {% if shown < total %}
-  Showing {{ shown }} of {{ '{:,}'.format(total) }} runs.
-  <a class="button" href="{{ older }}" hx-get="{{ older }}" hx-target="#runs" hx-swap="outerHTML" hx-push-url="true">Show older runs</a>
-  {% else %}
-  {{ '{:,}'.format(total) }} run{{ 's' if total != 1 }}
+  <a class="quiet" href="{{ older }}" hx-get="{{ older }}" hx-target="#runs" hx-swap="outerHTML" hx-push-url="true">Show older runs</a>
+  <span>Showing {{ shown }} of {{ '{:,}'.format(total) }}</span>
   {% endif %}
+  {% if not filters %}<button type="button" class="link" hx-post="/runs/clear" hx-confirm="Delete every run? This can't be undone." hx-target="#runs" hx-swap="outerHTML">Delete all runs</button>{% endif %}
 </p>
 {% elif filters %}
-<div class="empty">
-  <h2>No runs match</h2>
-  <p>Try a different search, or <a href="/">show all runs</a>.</p>
+<div class="empty sheet">
+  <h2>{{ 'Nothing has failed' if filters == {'status': 'error'} else 'Nothing is running' if filters == {'status': 'running'} else 'No runs match' }}</h2>
+  <p><a href="/">Show all runs</a></p>
 </div>
 {% else %}
-<div class="empty">
+<div class="empty sheet">
   <h2>No traces yet</h2>
   <p>Put <code>@trace</code> above your function and run it. It shows up here by itself.</p>
   <pre>from glasspipe import trace
@@ -70,3 +52,4 @@ my_agent("hello")</pre>
 </div>
 {% endif %}
 </div>
+{% if refresh_sidebar %}{% include "_side.html" %}{% endif %}

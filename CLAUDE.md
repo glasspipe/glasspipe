@@ -267,7 +267,11 @@ Fonts:
   JetBrains Mono for code only
 ```
 
-- Flat colour and square corners. No gradients, glows or `[ BRACKET ]` labels.
+- The local dashboard is calmer than the website: a dark sidebar, a normal page
+  width, soft corners, and plain sentences instead of rows of numbers ("Did 8
+  steps in 0.69s for 0.79¢"). There, orange only means "look here". Icons show
+  the kind of step; bars are all one colour.
+- On the website: flat colour and square corners. No gradients, glows or `[ BRACKET ]` labels.
 - Technical, not plain (asked for 2026-12-29). The main idea: circuit wires run
   out of the logo and carry a signal down towards the sample dashboard.
 - The website's running idea: one wire draws itself down the page as you scroll

@@ -11,7 +11,7 @@ from glasspipe.instruments.openai_patch import _PRICING as _OPENAI_PRICING, _nor
 from glasspipe.storage import Run, Span, get_session
 
 PAGE_SIZE = 20
-_MINI_STEPS = 60  # most steps drawn in the small timeline on the run list
+_SIDE_AGENTS = 12  # most agents named in the sidebar
 
 
 # ---------------------------------------------------------------------------
@@ -149,15 +149,6 @@ def _tree_order(spans: list[Span]) -> list[tuple[Span, int]]:
     return ordered
 
 
-def axis_ticks(total_ms: float) -> list[dict]:
-    """About five round times to label along the top of a timeline."""
-    steps = [n * 10**p for p in range(0, 5) for n in (1, 2, 5) if n * 10**p < 20_000]
-    steps += [s * 1000 for s in (20, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 21600, 86400)]
-    gap = next((s for s in steps if total_ms / s <= 5), steps[-1])
-    count = int(total_ms * 0.95 // gap) + 1  # a label at the very end won't fit
-    return [{"ms": i * gap, "at": i * gap / total_ms * 100} for i in range(count)]
-
-
 def load_steps(session, run: Run, now: datetime | None = None) -> tuple[list[dict], float]:
     """The steps of a run in tree order, and how long the run took in ms."""
     end = run.ended_at or now or datetime.now(timezone.utc)
@@ -216,7 +207,7 @@ def _day(moment: datetime, today) -> str:
     return f"{day.day} {day:%B %Y}"
 
 
-def _matching(query, status, version):
+def _matching(query, status, version, agent):
     """The filters for a search. Searches every run, not only the ones on screen."""
     filters = []
     if query:
@@ -231,14 +222,38 @@ def _matching(query, status, version):
         filters.append(Run.status == status)
     if version:
         filters.append(Run.agent_version == version)
+    if agent:
+        filters.append(Run.name == agent)
     return filters
 
 
-def load_runs(query="", status="", version="", show=PAGE_SIZE) -> dict:
+def load_sidebar() -> dict:
+    """How many runs there are of each kind, and the agents used most recently."""
+    with get_session() as session:
+        counts = dict(session.execute(select(Run.status, func.count()).group_by(Run.status)).all())
+        agents = session.execute(
+            select(Run.name, func.count()).group_by(Run.name)
+            .order_by(func.max(Run.started_at).desc()).limit(_SIDE_AGENTS)
+        ).all()
+    return {
+        "all": sum(counts.values()), "error": counts.get("error", 0), "running": counts.get("running", 0),
+        "agents": [{"name": name, "runs": n} for name, n in agents],
+    }
+
+
+def previous_run(session, run: Run) -> Run | None:
+    """The finished run of the same agent before this one."""
+    return session.execute(
+        select(Run).where(Run.name == run.name, Run.started_at < run.started_at, Run.status != "running")
+        .order_by(Run.started_at.desc()).limit(1)
+    ).scalar_one_or_none()
+
+
+def load_runs(query="", status="", version="", agent="", show=PAGE_SIZE) -> dict:
     """Everything the run list needs."""
     now = datetime.now(timezone.utc)
     today = datetime.now().date()
-    filters = _matching(query, status, version)
+    filters = _matching(query, status, version, agent)
     with get_session() as session:
         total = session.execute(select(func.count()).select_from(Run).where(*filters)).scalar_one()
         runs = session.execute(
@@ -251,7 +266,7 @@ def load_runs(query="", status="", version="", show=PAGE_SIZE) -> dict:
         # SQLite allows a limited number of values in one query
         for i in range(0, len(runs), 500):
             rows += session.execute(
-                select(Span.run_id, Span.id, Span.parent_span_id, Span.kind, Span.status,
+                select(Span.run_id, Span.id, Span.parent_span_id, Span.name, Span.kind, Span.status,
                        Span.started_at, Span.ended_at, Span.metadata_json)
                 .where(Span.run_id.in_([r.id for r in runs[i:i + 500]]))
                 .order_by(Span.started_at)
@@ -266,18 +281,16 @@ def load_runs(query="", status="", version="", show=PAGE_SIZE) -> dict:
         spans = by_run[run.id]
         end = run.ended_at or now
         duration = max(ms_between(run.started_at, end), 1.0)
-        parents = {sp.parent_span_id for sp in spans}
-        leaves = [sp for sp in spans if sp.id not in parents]
+        failed = [sp for sp in spans if sp.status == "error"]
+        passed_up = {sp.parent_span_id for sp in failed}
         item = {
             "id": run.id, "name": run.name, "version": run.agent_version, "status": run.status,
             "error": run.error_message, "started_at": run.started_at, "duration_ms": duration,
             "steps": len(spans),
             "usage": total_usage([step_usage(parse_object(sp.metadata_json)) for sp in spans if sp.kind == "llm"]),
-            "bars": [{
-                "kind": "failed" if sp.status == "error" else sp.kind,
-                "left": round(min(ms_between(run.started_at, sp.started_at) / duration * 100, 99), 2),
-                "width": round(min(ms_between(sp.started_at, sp.ended_at or end) / duration * 100, 100), 2),
-            } for sp in leaves[:_MINI_STEPS]],
+            # Where the failure began, not the steps around it that failed because of it
+            "failed_step": next((sp.name for sp in failed if sp.id not in passed_up), None),
+            "last_step": spans[-1].name if spans else None,
             "warnings": check_anomalies(run.id) if run.status == "running" else [],
         }
         day = _day(run.started_at, today)

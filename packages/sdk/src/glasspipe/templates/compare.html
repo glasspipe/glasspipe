@@ -1,43 +1,40 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status, totals %}
+{% from "_macros.html" import state, icon %}
 {% block title %}Compare{% endblock %}
-{% macro change(ms, text) %}
-{% if ms is none or ms | abs < 1 %}<span class="soft">same</span>{% else %}{{ '+' if ms > 0 else '−' }}{{ text }}{% endif %}
-{% endmacro %}
 {% block content %}
 <a class="back" href="/">All runs</a>
 {% if error %}
-<div class="empty"><h2>{{ error }}</h2><p><a href="/">Go to all runs</a></p></div>
+<div class="empty sheet"><h2>{{ error }}</h2><p>Press Compare above the list, then tick two runs.</p></div>
 {% else %}
-<h1>Compare two runs</h1>
+{% set diff = b.total_ms - a.total_ms %}
+{% set priced = a.usage.cost and b.usage.cost and not a.usage.unpriced and not b.usage.unpriced %}
+{% set money = b.usage.cost - a.usage.cost if priced else 0 %}
+<div class="head"><h1>
+  {%- if a.run.status == 'error' and b.run.status == 'ok' %}The earlier run failed, the later one worked
+  {%- elif a.run.status == 'ok' and b.run.status == 'error' %}The earlier run worked, the later one failed
+  {%- elif a.run.status == 'error' and b.run.status == 'error' %}Both runs failed
+  {%- elif diff | abs < 1 %}Both runs took the same time{% else %}The later run was {{ diff | abs | duration }} {{ 'slower' if diff > 0 else 'faster' }}{% endif %}
+  {%- if money | abs > 0.000001 and a.run.status == b.run.status == 'ok' %} and cost {{ money | abs | cost }} {{ 'more' if money > 0 else 'less' }}{% endif -%}
+</h1></div>
 <div class="sides">
-  {% for side, letter in [(a, 'A'), (b, 'B')] %}
-  <section class="side side-{{ letter | lower }}">
-    <h2><span class="letter">{{ letter }}</span> <a href="/run/{{ side.run.id }}">{{ side.run.name }}</a> {{ status(side.run.status) }}</h2>
-    <p class="soft">{{ side.run.started_at | when('full') }}{% if side.run.agent_version %}, version {{ side.run.agent_version }}{% endif %}</p>
-    {{ totals(side.usage, side.total_ms, side.steps | length) }}
-  </section>
+  {% for one, label in [(a, 'Earlier'), (b, 'Later')] %}
+  <a class="sheet pad {{ label | lower }}" href="/run/{{ one.run.id }}">
+    <h2><i></i>{{ label }}</h2>
+    <p>{{ state(one.run.status) }} <b>{{ one.run.name }}</b>{% if one.run.agent_version %} <span class="tag">{{ one.run.agent_version }}</span>{% endif %}</p>
+    <p class="soft">{{ one.run.started_at | when('full') }}. Took {{ one.total_ms | duration }}{% if one.usage.cost %} and cost {{ 'at least ' if one.usage.unpriced }}{{ one.usage.cost | cost }}{% endif %}.</p>
+  </a>
   {% endfor %}
 </div>
-{% set diff = b.total_ms - a.total_ms %}
-<p class="verdict">
-  {% if diff | abs < 1 %}Both took the same time.{% else %}B was <b>{{ diff | abs | duration }} {{ 'slower' if diff > 0 else 'faster' }}</b> than A.{% endif %}{{ ' ' }}
-  {% if a.usage.cost and b.usage.cost and not a.usage.unpriced and not b.usage.unpriced %}
-  {% set money = b.usage.cost - a.usage.cost %}
-  {% if money | abs > 0.000001 %}It cost <b>{{ money | abs | cost }} {{ 'more' if money > 0 else 'less' }}</b>.{% else %}It cost the same.{% endif %}
-  {% endif %}
-</p>
 {% if pairs %}
-<table class="pairs">
-  <thead><tr><th>Step</th><th class="shape">Time</th><th class="n">A</th><th class="n">B</th><th class="n">Change</th></tr></thead>
+<table class="sheet pairs">
+  <thead><tr><th>Step</th><th><span class="hidden">Time</span></th><th class="n">Earlier</th><th class="n">Later</th></tr></thead>
   <tbody>
     {% for pair in pairs %}
     <tr>
-      <td class="label" style="--depth:{{ pair.depth - 1 }}"><span>{{ pair.name }}</span>{% if pair.mark %} <em>{{ pair.mark }}</em>{% elif not pair.b %} <em>only in A</em>{% elif not pair.a %} <em>only in B</em>{% endif %}</td>
-      <td class="shape"><div class="twin" aria-hidden="true"><i class="bar-a" style="width:{{ pair.width_a | round(2) }}%"></i><i class="bar-b" style="width:{{ pair.width_b | round(2) }}%"></i></div></td>
+      <td style="--depth:{{ pair.depth - 1 }}"><div class="label">{{ icon(pair.kind) }}<span>{{ pair.name }}</span>{% if pair.mark %}<em>{{ pair.mark }}</em>{% elif not pair.b %}<em>only in the earlier run</em>{% elif not pair.a %}<em>only in the later run</em>{% endif %}</div></td>
+      <td class="twin"><i style="width:{{ pair.width_a | round(2) }}%"></i><i style="width:{{ pair.width_b | round(2) }}%"></i></td>
       <td class="n">{% if pair.a %}{{ pair.a.duration_ms | duration }}{% endif %}</td>
       <td class="n">{% if pair.b %}{{ pair.b.duration_ms | duration }}{% endif %}</td>
-      <td class="n">{% if pair.change_ms is not none %}{{ change(pair.change_ms, pair.change_ms | abs | duration) }}{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>
