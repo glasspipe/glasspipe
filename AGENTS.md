@@ -87,8 +87,10 @@ glasspipe/                          ← repo root, ~/Desktop/glasspipe
     │   ├── app.py                  ← share/view/delete endpoints, pinned demo traces
     │   └── requirements.txt
     └── web/                        ← static landing page (deployed to Vercel)
-        ├── index.html
-        └── landing-mockup.html     ← design reference, DO NOT modify
+        ├── index.html, style.css, site.js
+        ├── brand/                  ← vector logos + browser icon
+        ├── demo_trace.json         ← payload for the deployment smoke test
+        └── landing-mockup.html     ← old design reference, DO NOT modify
 ```
 
 Note: there is no packages/dashboard — the dashboard ships inside the SDK
@@ -115,8 +117,6 @@ Note: there is no packages/dashboard — the dashboard ships inside the SDK
 ## Hard scope rules for v1 — NEVER add these without explicit permission
 
 ```
-❌ Async support (sync Python only)
-❌ Streaming response capture
 ❌ User accounts or login
 ❌ Team features, workspaces, RBAC
 ❌ Any language other than Python
@@ -125,9 +125,12 @@ Note: there is no packages/dashboard — the dashboard ships inside the SDK
 ❌ Pricing or billing
 ❌ LLM-powered "AI insights" on traces
 ❌ React (HTMX only for dashboard)
-❌ Mobile or responsive design
+❌ Mobile layout for the local dashboard (desktop only)
 ❌ Browser extension
 ```
+
+Approved 2026-12-29 and no longer off limits: async support, streaming response
+capture, and phone layouts for the website and shared trace pages.
 
 If a feature isn't in the current session plan, ASK before adding it.
 
@@ -243,23 +246,31 @@ python -c "from glasspipe import trace, span; print('ok')"
 
 ---
 
-## Design system (for dashboard + web)
+## Design system: "Flight recorder"
+
+Chosen 2026-12-29. Real flight recorders are bright orange. The website uses it
+now; the dashboard and shared trace pages still have the old dark look and move
+to it next.
 
 ```css
---bg:       #080b10   /* page background */
---bg-2:     #0d1117   /* card background */
---bg-3:     #131920   /* elevated surface */
---accent:   #00c2ff   /* primary cyan */
---green:    #00e5a0   /* success / tool spans */
---orange:   #ff9f40   /* warnings / redundant calls */
---red:      #ff4d6a   /* errors */
---purple:   #a78bfa   /* agent spans */
+--orange:      #ff5a1f   /* brand colour, and the failed or slowest step */
+--orange-text: #b93600   /* orange text on white (readable contrast) */
+--ink:         #1b1512   /* text, AI calls */
+--ink-orange:  #1b0c05   /* text on orange */
+--sand:        #bba99d   /* tool calls */
+--soft:        #65574d   /* secondary text */
+--line:        #e0d7d0   /* thin rules */
+--panel:       #f7f2ee   /* quiet background */
 
 Fonts:
-  Display:  DM Serif Display (headlines)
-  Mono:     DM Mono (code, IDs, numbers)
-  Body:     DM Sans (UI text)
+  Archivo, widened to 114% for headings
+  JetBrains Mono for code only
 ```
+
+- Flat colour and square corners. No gradients, glows, grids or `[ BRACKET ]` labels.
+- Orange always comes with a word ("failed"), never colour alone.
+- Logo: packages/web/brand/. Always the full drawing with its inner lines and
+  dots, at every size. Never simplify it. On orange the P is white.
 
 ---
 

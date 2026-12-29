@@ -2,807 +2,171 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#07090f">
-  <title>GlassPipe: The flight recorder for your AI agents.</title>
-  <meta name="description" content="One decorator captures every LLM call your agent makes. View the timeline locally, share it with one link.">
-  <meta property="og:title" content="GlassPipe: The flight recorder for your AI agents.">
-  <meta property="og:description" content="One decorator captures every LLM call your agent makes. View the timeline locally, share it with one link. No account required.">
-  <meta name="twitter:title" content="GlassPipe: The flight recorder for your AI agents.">
-  <meta name="twitter:description" content="One decorator captures every LLM call your agent makes. View the timeline locally, share it with one link.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GlassPipe: see what your AI agent actually did</title>
+  <meta name="description" content="Add one line to your Python code. Get a timeline of every step your AI agent took, and a link you can share. Free, open source, no account.">
+  <meta name="theme-color" content="#ff5a1f">
+  <link rel="canonical" href="https://glasspipe.dev/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://glasspipe.dev/">
+  <meta property="og:title" content="See what your AI agent actually did">
+  <meta property="og:description" content="Add one line to your Python code. Get a timeline of every step, and a link you can share.">
+  <meta property="og:image" content="https://glasspipe.dev/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="GlassPipe: a timeline of an AI agent's steps, with two failed steps in orange">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="/brand/icon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<a href="#main-content" class="skip-link">Skip to content</a>
+<a class="skip" href="#main">Skip to content</a>
 
-<!-- ── Topbar ──────────────────────────────────────────────── -->
-<header class="topbar">
-  <a href="https://glasspipe.dev" class="topbar-logo"><img src="/logo.png" alt="" class="topbar-logo-img"><span class="topbar-text">glass<span>pipe</span></span></a>
-  <nav aria-label="Main">
-    <a href="https://github.com/glasspipe/glasspipe" target="_blank" rel="noopener" class="topbar-link">GitHub</a>
-    <a href="#get-started" class="topbar-cta">Install</a>
-  </nav>
-</header>
-
-<!-- ── Main Content ────────────────────────────────────────── -->
-<main id="main-content">
-
-<!-- ── Hero ─────────────────────────────────────────────────── -->
-<section class="hero">
-  <div class="hero-glow"></div>
-  <div class="hero-inner">
-    <div class="hero-left">
-
-      <div class="bracket-label"><span class="code">[ SYS-001 ]</span> <span class="label-text">/ open source &middot; MIT</span></div>
-
-      <h1>See what your AI agent<br><span class="accent-action">actually did.</span></h1>
-
-      <p class="sub">One decorator captures every LLM call your agent makes. View the timeline locally, share it with one link.</p>
-
-      <div class="hero-actions">
-        <div class="install-block">
-          <span class="prompt">$</span>
-          <span class="cmd">pip install glasspipe</span>
-          <button class="copy-btn" onclick="copyInstall(this)">copy</button>
-        </div>
-        <a href="#get-started" class="btn-primary">&rarr; Get started</a>
-        <a href="https://github.com/glasspipe/glasspipe" target="_blank" rel="noopener" class="btn-ghost">
-          <svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
-          GitHub
-        </a>
-      </div>
-
-      <p class="hero-footnote">free &middot; open source &middot; no account ever</p>
-
-    </div>
-    <div>
-
-      <div class="terminal" id="hero-terminal" aria-label="GlassPipe demo terminal">
-        <div class="terminal-bar">
-          <span class="terminal-bar-path">~/agent</span>
-          <span class="terminal-bar-meta">eb51e05</span>
-        </div>
-        <pre class="terminal-body" id="terminal-body"></pre>
-        <span class="sr-only" id="terminal-summary" aria-live="polite"></span>
-        <button class="terminal-replay" id="terminal-replay" type="button">[ REPLAY ]</button>
-      </div>
-
-    </div>
+<div class="hero">
+  <header class="nav wrap">
+    <a class="brand" href="/"><img src="/brand/logo-on-orange.svg" alt="" width="42" height="40">glasspipe</a>
+    <nav aria-label="Main">
+      <a class="wide" href="#how">How it works</a>
+      <a class="wide" href="#questions">Questions</a>
+      <a href="https://github.com/glasspipe/glasspipe">GitHub</a>
+    </nav>
+  </header>
+  <div class="wrap pitch">
+    <h1>See what your AI agent <span>actually did.</span></h1>
+    <p>Add one line to your Python code. Get a timeline of every step, and a link you can share.</p>
+    <button class="install" type="button" data-copy="pip install glasspipe"><code>pip install glasspipe</code><span aria-live="polite">Copy</span></button>
   </div>
-</section>
-
-
-<!-- ── Live Traces ──────────────────────────────────────────── -->
-<section class="section" id="traces">
-  <div class="container">
-    <div class="bracket-label"><span class="code">[ TRC-LIVE ]</span> <span class="label-text">/ examples</span></div>
-    <h2 class="section-title">Click into a real trace.</h2>
-    <p class="section-sub">No install needed. These are real shared traces &middot; the same view someone sees when you send them a debug link.</p>
-
-    <div class="trace-cards">
-      <a href="https://glasspipe.dev/t/7sq3QX" target="_blank" rel="noopener" class="trace-card">
-        <div class="trace-card-kind">[ AGENT ]</div>
-        <div class="trace-card-name">Competitive Intel Agent</div>
-        <div class="trace-card-desc">Competitive Intel Agent &middot; 8 spans</div>
-      </a>
-      <a href="https://glasspipe.dev/t/TyvF6u" target="_blank" rel="noopener" class="trace-card">
-        <div class="trace-card-kind">[ AGENT ]</div>
-        <div class="trace-card-name">Support Agent</div>
-        <div class="trace-card-desc">Support Agent &middot; 4 spans</div>
-      </a>
-    </div>
-    <p class="section-caption">No account required to view.</p>
-  </div>
-</section>
-
-
-<!-- ── Interactive Demo ──────────────────────────────────────── -->
-<section class="section demo-section" id="demo">
-  <div class="container">
-    <div class="bracket-label"><span class="code">[ TRC-DEMO ]</span> <span class="label-text">/ interactive demo</span></div>
-    <h2 class="section-title">What your dashboard looks like.</h2>
-    <p class="section-sub">Every run becomes a visual timeline you can explore, inspect, and share.</p>
-
-    <div class="demo-embed-wrap">
-      <div class="demo-chrome">
-        <span class="chrome-dot chrome-dot--red"></span>
-        <span class="chrome-dot chrome-dot--yellow"></span>
-        <span class="chrome-dot chrome-dot--green"></span>
-        <span class="chrome-title">glasspipe dashboard</span>
-      </div>
-      <div class="demo-waterfall">
-
-        <div class="demo-run-header">
-          <div class="demo-run-title">
-            <span class="demo-run-name">research_agent</span>
-            <span class="demo-badge-ok">ok</span>
-          </div>
-          <div class="demo-run-meta mono dimmed">2300ms &middot; 2 LLM calls &middot; 4,812 tokens &middot; 1.2&cent;</div>
-        </div>
-
-        <div class="demo-tab-bar">
-          <span class="demo-tab active" data-demo-tab="timeline">[ TIMELINE ]</span>
-          <span class="demo-tab" data-demo-tab="cost">[ COST ]</span>
-        </div>
-
-        <div id="demo-tab-timeline" class="demo-tab-content active">
-          <div class="demo-waterfall-timeline">
-          <div class="scroll-fade-wrap">
-            <div class="waterfall-pane">
-              <div class="ruler">
-                <span>0</span><span>575ms</span><span>1.15s</span><span>1.73s</span><span>2.3s</span>
-              </div>
-              <div class="span-row" data-span="agent">
-                <div class="span-label">research_agent</div>
-                <div class="span-track">
-                  <div class="span-bar kind-agent" style="left:0%;width:85%"></div>
-                </div>
-              </div>
-              <div class="span-row" data-span="plan">
-                <div class="span-label">&nbsp;&nbsp;LLM Call · OpenAI</div>
-                <div class="span-track">
-                  <div class="span-bar kind-llm" style="left:2%;width:18%"></div>
-                </div>
-              </div>
-              <div class="span-row" data-span="search">
-                <div class="span-label">&nbsp;&nbsp;Web Search</div>
-                <div class="span-track">
-                  <div class="span-bar kind-tool" style="left:22%;width:24%"></div>
-                </div>
-              </div>
-              <div class="span-row" data-span="synthesize">
-                <div class="span-label">&nbsp;&nbsp;LLM Call · OpenAI</div>
-                <div class="span-track">
-                  <div class="span-bar kind-llm" style="left:48%;width:34%"></div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-            <div id="demo-detail" class="detail-pane demo-detail">
-              <p class="detail-hint">&larr; Click a span to inspect it</p>
-            </div>
-          </div>
-        </div>
-
-        <div id="demo-tab-cost" class="demo-tab-content">
-          <div class="scroll-fade-wrap">
-          <div class="demo-cost-wrap">
-            <table class="demo-cost-table">
-              <thead>
-                <tr>
-                  <th>Span</th>
-                  <th>Model</th>
-                  <th>In</th>
-                  <th>Out</th>
-                  <th>Duration</th>
-                  <th>Cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td class="mono">plan</td>
-                  <td class="mono">gpt-4o-mini</td>
-                  <td class="mono">28</td>
-                  <td class="mono">42</td>
-                  <td class="mono">412ms</td>
-                  <td class="mono">0.3&cent;</td>
-                </tr>
-                <tr>
-                  <td class="mono">synthesize</td>
-                  <td class="mono">gpt-4o-mini</td>
-                  <td class="mono">95</td>
-                  <td class="mono">38</td>
-                  <td class="mono">655ms</td>
-                  <td class="mono">0.9&cent;</td>
-                </tr>
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colspan="2" class="mono">Totals</td>
-                  <td class="mono">123</td>
-                  <td class="mono">80</td>
-                  <td class="mono"></td>
-                  <td class="mono">1.2&cent;</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-          </div>
-        </div>
-        <div class="demo-placeholder-cta">
-          <a href="#get-started" class="link-action">Install GlassPipe</a> to explore traces like this in your own dashboard
-        </div>
-
-      </div>
-    </div>
-  </div>
-</section>
-
-
-<!-- ── How it works ──────────────────────────────────────────── -->
-<section class="section" id="how">
-  <div class="container">
-    <div class="bracket-label"><span class="code">[ OPS-003 ]</span> <span class="label-text">/ getting started</span></div>
-    <h2 class="section-title">Getting started.</h2>
-    <p class="section-sub">No account. No API key. Just a decorator.</p>
-
-    <div class="steps">
-      <div class="step">
-        <div class="step-prefix">[ 01 ]</div>
-        <div class="step-title">Install</div>
-        <div class="step-desc">One command. Works on Python 3.10+.</div>
-        <div class="step-code"><span class="text-dim">$ </span>pip install glasspipe</div>
-      </div>
-      <div class="step">
-        <div class="step-prefix">[ 02 ]</div>
-        <div class="step-title">Decorate</div>
-        <div class="step-desc">One decorator above your function. Nothing else changes.</div>
-        <div class="step-code">
-          <span class="kw">from</span> glasspipe <span class="kw">import</span> <span class="fn">trace</span><br><br>
-          <span class="dec">@trace</span><br>
-          <span class="kw">def</span> <span class="fn">my_agent</span>(q):<br>
-          &nbsp;&nbsp;<span class="com"># your code, untouched</span><br>
-          &nbsp;&nbsp;<span class="kw">return</span> answer
-        </div>
-      </div>
-      <div class="step">
-        <div class="step-prefix">[ 03 ]</div>
-        <div class="step-title">See &amp; Share</div>
-        <div class="step-desc">Run <code>glasspipe dashboard</code>. Click any run. Click Share to get a public link.</div>
-        <div class="step-code">
-          <span class="text-dim">$ </span>glasspipe dashboard<br>
-          <span class="text-status">&check; </span><span class="text-dim">localhost:3000</span><br><br>
-          <span class="text-dim"># share: glasspipe.dev/t/7sq3QX</span>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-
-<!-- ── Honest Comparison ─────────────────────────────────────── -->
-<section class="section" id="compare">
-  <div class="container">
-    <div class="bracket-label"><span class="code">[ DOC-018 ]</span> <span class="label-text">/ when to use this</span></div>
-    <h2 class="section-title">When to use GlassPipe (and when not to).</h2>
-    <p class="section-sub">GlassPipe isn't for everyone.</p>
-
-    <div class="compare-wrap">
-      <table class="compare-table">
-        <thead>
-          <tr>
-            <th>What you need</th>
-            <th>Best choice</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr class="highlight">
-            <td><strong>Install in 60s, see a trace, share a debugging link. No account ever.</strong></td>
-            <td><span class="pill gp">[ GLASSPIPE ]</span></td>
-          </tr>
-          <tr class="highlight">
-            <td><strong>Student learning how AI agents work internally</strong></td>
-            <td><span class="pill gp">[ GLASSPIPE ]</span></td>
-          </tr>
-          <tr class="highlight">
-            <td><strong>Share a debugging session like a CodeSandbox link</strong></td>
-            <td><span class="pill gp">[ GLASSPIPE ]</span></td>
-          </tr>
-          <tr>
-            <td>Enterprise observability, SSO, SOC2, alerting, async, team workspaces</td>
-            <td><span class="pill other">[ LANGFUSE ] / [ LANGSMITH ]</span></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <div class="compare-note">
-      <div class="compare-note-block gp-note">
-        <h4>[ USE GLASSPIPE IF ]</h4>
-        You want to install a tool, see a trace, and share a debug link without making an account. Indie devs, students, and anyone who'd rather skip the signup.
-      </div>
-      <div class="compare-note-block other-note">
-        <h4>[ USE LANGFUSE OR LANGSMITH IF ]</h4>
-        You need enterprise features, production monitoring, team workspaces, alerting, async support, or SOC2 compliance. They're built for that.
-      </div>
-    </div>
-
-    <p class="compare-closing">We're not trying to replace them. We're built for a different moment.</p>
-  </div>
-</section>
-
-
-<!-- ── FAQ ──────────────────────────────────────────────────── -->
-<section class="section" id="faq">
-  <div class="container">
-    <div class="bracket-label"><span class="code">[ FAQ-000 ]</span> <span class="label-text">/ questions</span></div>
-    <h2 class="section-title">Questions you'd ask.</h2>
-
-    <div class="faq-cards">
-      <div class="faq-card">
-        <button class="faq-card-q" type="button" aria-expanded="false">
-          <span class="faq-card-toggle">[ + ]</span>
-          What gets sent to your server?
-        </button>
-        <p class="faq-card-a">Nothing. Not until you choose to share. When you click Share, you see an exact preview of what would upload. Redact anything, then confirm. If it looks wrong, just close it.</p>
-      </div>
-      <div class="faq-card">
-        <button class="faq-card-q" type="button" aria-expanded="false">
-          <span class="faq-card-toggle">[ + ]</span>
-          What about API keys and secrets?
-        </button>
-        <p class="faq-card-a">The pre-share preview automatically scans for common secrets (API keys, tokens, JWTs, emails) and flags them before anything leaves your machine. You can add your own patterns via <code>GLASSPIPE_REDACT_PATTERNS</code>. But always eyeball the preview yourself. We catch the obvious stuff; you know your codebase.</p>
-      </div>
-      <div class="faq-card">
-        <button class="faq-card-q" type="button" aria-expanded="false">
-          <span class="faq-card-toggle">[ + ]</span>
-          Can I self-host the share service?
-        </button>
-        <p class="faq-card-a">Not in v1. The local dashboard runs entirely on your machine, no server involved. The public share service runs on <code>glasspipe.dev</code>. Self-hosting is on the roadmap if there's demand.</p>
-      </div>
-      <div class="faq-card">
-        <button class="faq-card-q" type="button" aria-expanded="false">
-          <span class="faq-card-toggle">[ + ]</span>
-          LangChain? Async? Streaming?
-        </button>
-        <p class="faq-card-a">Not in v1. GlassPipe focuses on synchronous Python with the raw OpenAI and Anthropic SDKs. If you're deep in LangChain or async today, Langfuse or Phoenix are good fits. We'd rather do one thing really well.</p>
-      </div>
-      <div class="faq-card">
-        <button class="faq-card-q" type="button" aria-expanded="false">
-          <span class="faq-card-toggle">[ + ]</span>
-          How long do shared traces stay up?
-        </button>
-        <p class="faq-card-a">Public traces expire after 30 days. You get a delete token when you share, use it to remove a trace early anytime. No account needed.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-
-<!-- ── Get Started ───────────────────────────────────────────── -->
-<section class="get-started-section" id="get-started">
-  <div class="container">
-    <div class="bracket-label"><span class="code">[ RUN-000 ]</span> <span class="label-text">/ install</span></div>
-    <h2 class="section-title">Install Glass<span class="accent-action">Pipe</span>.</h2>
-    <p class="section-sub">Two lines of code. No account.</p>
-
-    <div class="quickstart-block">
-      <div class="quickstart-header">60-second quickstart</div>
-      <div class="quickstart-body">
-        <span class="kw">from</span> glasspipe <span class="kw">import</span> <span class="fn">trace</span>, <span class="fn">span</span><br><br>
-        <span class="dec">@trace</span><br>
-        <span class="kw">def</span> <span class="fn">research_agent</span>(topic):<br>
-        &nbsp;&nbsp;<span class="kw">with</span> <span class="fn">span</span>(<span class="str">"plan"</span>, kind=<span class="str">"custom"</span>) <span class="kw">as</span> s:<br>
-        &nbsp;&nbsp;&nbsp;&nbsp;s.record(input={<span class="str">"topic"</span>: topic},<br>
-        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;output={<span class="str">"plan"</span>: <span class="str">"..."</span>})<br><br>
-        &nbsp;&nbsp;<span class="com"># ... your agent code, untouched</span><br>
-        &nbsp;&nbsp;<span class="kw">return</span> result<br><br>
-        research_agent(<span class="str">"AI agent observability"</span>)<br>
-        <span class="com"># then: glasspipe dashboard</span>
-      </div>
-    </div>
-
-    <p class="get-started-footnote">Currently supports synchronous Python, OpenAI, and Anthropic. MIT license.</p>
-  </div>
-</section>
-
-
-</main>
-
-
-<!-- ── Status Strip ───────────────────────────────────────────── -->
-<div class="status-strip">
-  <span class="status-item"><span class="status-dot"></span> OPEN SOURCE</span>
-  <span class="status-sep">&middot;</span>
-  <span class="status-item">v0.1.9</span>
-  <span class="status-sep">&middot;</span>
-  <span class="status-item"><a href="https://pypi.org/project/glasspipe/" target="_blank" rel="noopener" class="link-action">PyPI</a></span>
 </div>
 
-
-<!-- ── Footer ────────────────────────────────────────────────── -->
-<footer>
-  <div class="footer-inner">
-    <div class="footer-row">
-      <div class="footer-logo">glass<span>pipe</span>.dev</div>
-      <div class="footer-links">
-        <a href="https://github.com/glasspipe/glasspipe" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/glasspipe/glasspipe#readme" target="_blank" rel="noopener">Docs</a>
+<main id="main">
+<section class="run" aria-labelledby="run-title">
+  <div class="wrap">
+    <div class="run-head">
+      <h2 id="run-title">Why did this reply take 7.4 seconds?</h2>
+      <p>The payment service timed out twice. Select any step to see what went in and what came out.</p>
+    </div>
+    <div class="run-body">
+      <div class="steps" id="steps">
+        <button type="button" data-step="understand" style="--s:0;--d:1.2"><span>understand_question</span><i class="ai"></i><b>1.2s</b></button>
+        <button type="button" data-step="customer" style="--s:1.2;--d:.4"><span>find_customer</span><i></i><b>0.4s</b></button>
+        <button type="button" data-step="refund" style="--s:1.6;--d:4"><span>check_refund</span><i></i><b>4.0s</b></button>
+        <button type="button" data-step="try1" class="child" style="--s:1.6;--d:1.5" aria-pressed="true"><span>payments_api <em>failed</em></span><i class="bad"></i><b>1.5s</b></button>
+        <button type="button" data-step="try2" class="child" style="--s:3.1;--d:1.5"><span>payments_api <em>failed</em></span><i class="bad"></i><b>1.5s</b></button>
+        <button type="button" data-step="try3" class="child" style="--s:4.6;--d:1"><span>payments_api</span><i></i><b>1.0s</b></button>
+        <button type="button" data-step="reply" style="--s:5.6;--d:1.8"><span>write_reply</span><i class="ai"></i><b>1.8s</b></button>
       </div>
-      <span class="footer-build"><a href="https://github.com/glasspipe/glasspipe/commit/eb51e05">eb51e05</a></span>
+      <div class="detail" id="detail" aria-live="polite">
+        <h3>payments_api</h3>
+        <p>Tool, 1.5s, <em>failed</em></p>
+        <h4>In</h4>
+        <pre>{ "customer": "c_1042" }</pre>
+        <h4>Error</h4>
+        <pre>Timed out after 1.5 seconds</pre>
+      </div>
     </div>
-    <div class="footer-row">
-      <div class="footer-by">Built by <a href="https://www.linkedin.com/in/yonatan-michelson" target="_blank" rel="noopener">Jonathan</a> &middot; MIT licensed &middot; Open source</div>
+    <p class="small">A sample run. Black is an AI call, sand is a tool, orange is a failure.</p>
+  </div>
+</section>
+
+<section id="how"><div class="wrap">
+  <h2>From install to answer in three steps</h2>
+  <div class="three">
+    <div>
+      <h3>Install it</h3>
+      <p>Works with Python 3.10 and newer. No account, no key.</p>
+      <pre class="code">pip install glasspipe</pre>
     </div>
+    <div>
+      <h3>Add one line</h3>
+      <p>OpenAI and Anthropic calls inside your function are recorded for you.</p>
+      <pre class="code"><u>from</u> glasspipe <u>import</u> trace
+
+<u>@trace</u>
+<u>def</u> my_agent(question):
+    ...</pre>
+    </div>
+    <div>
+      <h3>Open the timeline</h3>
+      <p>It runs on your own computer, and so does the data.</p>
+      <pre class="code">glasspipe dashboard</pre>
+    </div>
+  </div>
+  <p class="aside">No agent yet? Run <code>glasspipe demo</code> first to fill the dashboard with sample runs.</p>
+</div></section>
+
+<section class="share"><div class="wrap">
+  <div class="share-text">
+    <h2>Send a link instead of a screenshot</h2>
+    <p>Anyone with the link can look through the run, without signing up.</p>
+    <p>Before anything is sent, common secrets are hidden and you see exactly what will go out. No tool catches everything, so you always get the final look.</p>
+    <a class="button" href="https://glasspipe.dev/t/7sq3QX">Open a shared run</a>
+  </div>
+  <div class="swap">
+    <div><h3>On your computer</h3>
+<pre class="code">{
+  "customer": "ann@example.com",
+  "api_key": "sk-ant-93hf…",
+  "question": "Where is my refund?"
+}</pre></div>
+    <div><h3>In the shared link</h3>
+<pre class="code">{
+  "customer": "<mark>[REDACTED:email]</mark>",
+  "api_key": "<mark>[REDACTED:sensitive_field]</mark>",
+  "question": "Where is my refund?"
+}</pre></div>
+  </div>
+</div></section>
+
+<section><div class="wrap fit">
+  <h2>Is it right for you?</h2>
+  <div>
+    <h3>Use GlassPipe to</h3>
+    <ul>
+      <li>Find out why an agent is slow, wrong or expensive</li>
+      <li>Compare two runs of the same agent</li>
+      <li>Show someone a problem with one link</li>
+      <li>Learn how agents work, step by step</li>
+    </ul>
+  </div>
+  <div>
+    <h3>Use something else for</h3>
+    <ul>
+      <li>Team accounts and permissions</li>
+      <li>Alerts and live production monitoring</li>
+      <li>Company security requirements such as SOC&nbsp;2</li>
+    </ul>
+    <p><a href="https://langfuse.com">Langfuse</a> and <a href="https://www.langchain.com/langsmith">LangSmith</a> are built for that.</p>
+  </div>
+</div></section>
+
+<section id="questions"><div class="wrap fit">
+  <h2>Questions</h2>
+  <div class="faq">
+    <details open><summary>What gets sent to your server?</summary><p>Nothing, until you choose to share a run. Recording and the dashboard stay on your computer.</p></details>
+    <details><summary>What about API keys and personal details?</summary><p>Common ones, such as API keys, tokens, emails and card numbers, are hidden before a run is shared. You can add your own rules with <code>GLASSPIPE_REDACT_PATTERNS</code>. Always read the preview, because you know your data best.</p></details>
+    <details><summary>How long do shared links last?</summary><p>30 days. You also get a delete token, so you can remove one sooner.</p></details>
+    <details><summary>Does it work with async code, streaming or LangChain?</summary><p>Not yet. Today it records regular Python functions, and calls made with the OpenAI and Anthropic libraries.</p></details>
+    <details><summary>Can I run the share service myself?</summary><p>There is no supported way to do that yet. Everything except sharing already works without our server.</p></details>
+  </div>
+</div></section>
+</main>
+
+<footer>
+  <div class="wrap end">
+    <h2>Trace your first agent</h2>
+    <button class="install" type="button" data-copy="pip install glasspipe"><code>pip install glasspipe</code><span aria-live="polite">Copy</span></button>
+  </div>
+  <div class="wrap foot">
+    <p>Built by <a href="https://www.linkedin.com/in/yonatan-michelson">Jonathan</a>. Free and open source, MIT license.</p>
+    <p><a href="https://github.com/glasspipe/glasspipe">GitHub</a> <a href="https://github.com/glasspipe/glasspipe#readme">Docs</a> <a href="https://pypi.org/project/glasspipe/">PyPI</a></p>
   </div>
 </footer>
 
-
-<!-- ── Copy-to-clipboard helper ──────────────────────────────── -->
-<script>
-function copyInstall(btn) {
-  var text = 'pip install glasspipe';
-  var summary = document.getElementById('terminal-summary');
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(text).then(function () {
-      btn.textContent = 'copied';
-      btn.classList.add('copied');
-      btn.setAttribute('aria-label', 'Copied!');
-      if (summary) summary.textContent = 'Install command copied';
-      setTimeout(function () {
-        btn.textContent = 'copy';
-        btn.classList.remove('copied');
-        btn.setAttribute('aria-label', 'Copy install command');
-      }, 2000);
-    });
-  } else {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-    btn.textContent = 'copied';
-    btn.classList.add('copied');
-    btn.setAttribute('aria-label', 'Copied!');
-    if (summary) summary.textContent = 'Install command copied';
-    setTimeout(function () {
-      btn.textContent = 'copy';
-      btn.classList.remove('copied');
-      btn.setAttribute('aria-label', 'Copy install command');
-    }, 2000);
-  }
-}
-</script>
-
-<!-- ── Hero terminal animation ──────────────────────────────── -->
-<script>
-(function(){
-  var body = document.getElementById('terminal-body');
-  var replay = document.getElementById('terminal-replay');
-  var root = document.getElementById('hero-terminal');
-  if (!body || !root) return;
-
-  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  var seq = [
-    { t: 'cmd',  s: '$ pip install glasspipe' },
-    { t: 'wait', ms: 450 },
-    { t: 'out',  s: '  Installing... done', cls: 'out-dim' },
-    { t: 'wait', ms: 600 },
-    { t: 'out',  s: '' },
-    { t: 'cmd',  s: '$ python my_agent.py' },
-    { t: 'wait', ms: 350 },
-    { t: 'out',  s: '  \u25CF tracing research_agent...', cls: 'out-status' },
-    { t: 'wait', ms: 350 },
-    { t: 'out',  s: '  \u251C\u2500 openai.chat       412ms  $0.004', cls: 'out-dim' },
-    { t: 'wait', ms: 220 },
-    { t: 'out',  s: '  \u251C\u2500 tool: web_search  562ms', cls: 'out-dim' },
-    { t: 'wait', ms: 220 },
-    { t: 'out',  s: '  \u2514\u2500 openai.chat       655ms  $0.008', cls: 'out-dim' },
-    { t: 'wait', ms: 500 },
-    { t: 'out',  s: '' },
-    { t: 'out',  s: '  \u2713 done in 2.3s \u00B7 1.2\u00A2', cls: 'out-ok' },
-    { t: 'wait', ms: 250 },
-    { t: 'link', s: '  \u2192 glasspipe.dev/t/7sq3QX',
-      href: 'https://glasspipe.dev/t/7sq3QX' }
-  ];
-
-  var token = 0;
-  function sleep(ms) { return new Promise(function(r){ setTimeout(r, ms); }); }
-
-  function makeLine(cls) {
-    var el = document.createElement('span');
-    el.className = 'tline' + (cls ? ' ' + cls : '');
-    body.appendChild(el);
-    return el;
-  }
-
-  async function typeInto(el, txt, t) {
-    for (var i = 0; i < txt.length; i++) {
-      if (t !== token) return;
-      el.textContent += txt[i];
-      await sleep(22 + Math.random() * 18);
-    }
-    el.appendChild(document.createTextNode('\n'));
-  }
-
-  function fadeIn(el) {
-    el.style.opacity = '0';
-    requestAnimationFrame(function(){
-      el.style.transition = 'opacity 200ms ease';
-      el.style.opacity = '1';
-    });
-  }
-
-  async function play() {
-    token++;
-    var t = token;
-    body.innerHTML = '';
-    await sleep(1500);
-
-    if (reduce) {
-      seq.forEach(function(item){
-        if (item.t === 'wait') return;
-        if (item.t === 'link') {
-          var a = document.createElement('a');
-          a.className = 'tline tline-link';
-          a.href = item.href;
-          a.target = '_blank';
-          a.rel = 'noopener';
-          a.textContent = item.s + '\n';
-          body.appendChild(a);
-        } else {
-          var el = makeLine(item.cls);
-          el.textContent = item.s + '\n';
-        }
-      });
-      return;
-    }
-
-    for (var i = 0; i < seq.length; i++) {
-      if (t !== token) return;
-      var item = seq[i];
-      if (item.t === 'wait') {
-        await sleep(item.ms);
-      } else if (item.t === 'cmd') {
-        var el = makeLine('tline-cmd');
-        await typeInto(el, item.s, t);
-      } else if (item.t === 'out') {
-        var el2 = makeLine(item.cls || 'out-dim');
-        el2.textContent = item.s + '\n';
-        fadeIn(el2);
-      } else if (item.t === 'link') {
-        var a = document.createElement('a');
-        a.className = 'tline tline-link';
-        a.href = item.href;
-        a.target = '_blank';
-        a.rel = 'noopener';
-        a.textContent = item.s + '\n';
-        body.appendChild(a);
-        fadeIn(a);
-      }
-    }
-
-    if (t === token) {
-      var cur = document.createElement('span');
-      cur.className = 'cursor';
-      body.appendChild(cur);
-    }
-  }
-
-  if (replay) replay.addEventListener('click', function(){ play(); });
-
-  if ('IntersectionObserver' in window) {
-    var io = new IntersectionObserver(function(entries){
-      entries.forEach(function(e){
-        if (e.isIntersecting) { play(); io.disconnect(); }
-      });
-    }, { threshold: 0.25 });
-    io.observe(root);
-  } else {
-    play();
-  }
-})();
-</script>
-
-<script>
-(function(){
-  if (!('IntersectionObserver' in window)) return;
-  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  var labels = document.querySelectorAll('.bracket-label');
-
-  labels.forEach(function(label) {
-    var code = label.querySelector('.code');
-    if (!code) return;
-    var fullText = code.textContent;
-
-    if (reduce) return;
-
-    code.textContent = '';
-    code.style.visibility = 'hidden';
-
-    var io = new IntersectionObserver(function(entries) {
-      entries.forEach(function(e) {
-        if (!e.isIntersecting) return;
-        io.disconnect();
-
-        code.style.visibility = 'visible';
-        var i = 0;
-        var interval = setInterval(function() {
-          code.textContent += fullText[i];
-          i++;
-          if (i >= fullText.length) clearInterval(interval);
-        }, 35);
-      });
-    }, { threshold: 0.8 });
-
-    io.observe(label);
-  });
-})();
-</script>
-
-<!-- ── Demo tab switching ──────────────────────────────── -->
-<script>
-(function(){
-  var tabs = document.querySelectorAll('.demo-tab[data-demo-tab]');
-  tabs.forEach(function(tab) {
-    tab.addEventListener('click', function() {
-      tabs.forEach(function(t) { t.classList.remove('active'); });
-      tab.classList.add('active');
-      document.querySelectorAll('.demo-tab-content').forEach(function(c) { c.classList.remove('active'); });
-      document.getElementById('demo-tab-' + tab.dataset.demoTab).classList.add('active');
-    });
-  });
-})();
-</script>
-
-<!-- ── Demo waterfall interactivity ──────────────────────── -->
-<script>
-(function(){
-  var panel = document.getElementById('demo-detail');
-  if (!panel) return;
-
-  var spans = {
-    agent: {
-      name: 'research_agent',
-      kind: 'agent',
-      kindLabel: 'AGENT',
-      id: 'xK9m2qaP4nRb',
-      duration: '2.3s',
-      input: { "topic": "AI agent observability", "max_steps": 3 },
-      output: { "result": "GlassPipe is an open-source Python SDK...", "steps_used": 3, "cost_usd": 0.012 }
-    },
-    plan: {
-      name: 'plan',
-      kind: 'llm',
-      kindLabel: 'LLM',
-      id: 'bT3v8jNq1wXc',
-      duration: '412ms',
-      model: 'gpt-4o-mini',
-      input: { "messages": [{ "role": "user", "content": "Plan research on: AI agent observability" }] },
-      output: { "content": "1. Define observability\n2. Survey tools\n3. Compare approaches", "tokens": { "prompt": 28, "completion": 42 } }
-    },
-    search: {
-      name: 'web_search',
-      kind: 'tool',
-      kindLabel: 'TOOL',
-      id: 'pL5w7yRz2kFm',
-      duration: '562ms',
-      input: { "query": "AI agent observability tools 2026", "limit": 5 },
-      output: { "results": ["Langfuse", "LangSmith", "Helicone", "GlassPipe", "Arize Phoenix"], "count": 5 }
-    },
-    synthesize: {
-      name: 'synthesize',
-      kind: 'llm',
-      kindLabel: 'LLM',
-      id: 'qA8n4sHd9jYe',
-      duration: '655ms',
-      model: 'gpt-4o-mini',
-      input: { "messages": [{ "role": "user", "content": "Synthesize findings into summary" }] },
-      output: { "content": "Most tools require accounts. GlassPipe is the only zero-config option.", "tokens": { "prompt": 95, "completion": 38 }, "cost_usd": 0.004 }
-    }
-  };
-
-  function esc(s) {
-    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  }
-
-  function renderDetail(key) {
-    var sp = spans[key];
-    if (!sp) return '<p class="detail-hint">Span not found</p>';
-
-    var kindCls = 'kind-' + sp.kind;
-    var html = '<div class="detail-header">' +
-      '<span class="kind-dot ' + kindCls + '" style="font-size:10px">&#9679;</span>' +
-      '<span style="font-family:var(--font-mono)">' + esc(sp.name) + '</span>' +
-      '<span class="badge-kind ' + kindCls + '">' + sp.kindLabel + '</span>' +
-      '</div>';
-
-    html += '<dl class="detail-grid">';
-    html += '<dt>kind</dt><dd style="font-family:var(--font-mono)">' + esc(sp.kind) + '</dd>';
-    html += '<dt>span id</dt><dd style="font-family:var(--font-mono);color:var(--text-2)">' + esc(sp.id) + '</dd>';
-    html += '<dt>duration</dt><dd style="font-family:var(--font-mono)">' + esc(sp.duration) + '</dd>';
-    if (sp.model) html += '<dt>model</dt><dd style="font-family:var(--font-mono)">' + esc(sp.model) + '</dd>';
-
-    html += '</dl>';
-
-    if (sp.input !== null) {
-      html += '<div class="detail-section">' +
-        '<div class="detail-section-label">input</div>' +
-        '<pre class="detail-json">' + esc(JSON.stringify(sp.input, null, 2)) + '</pre>' +
-        '</div>';
-    }
-    if (sp.output !== null) {
-      html += '<div class="detail-section">' +
-        '<div class="detail-section-label">output</div>' +
-        '<pre class="detail-json">' + esc(JSON.stringify(sp.output, null, 2)) + '</pre>' +
-        '</div>';
-    }
-
-    html += '<button class="detail-close" onclick="demoDeselect()">&larr; back to overview</button>';
-
-    return html;
-  }
-
-  var activeKey = null;
-
-  window.demoDeselect = function() {
-    activeKey = null;
-    document.querySelectorAll('#demo .span-bar.active').forEach(function(b) { b.classList.remove('active'); });
-    panel.innerHTML = '<p class="detail-hint">&larr; Click a span to inspect it</p>';
-  };
-
-  document.querySelectorAll('#demo .span-row').forEach(function(row) {
-    row.addEventListener('click', function() {
-      var key = this.dataset.span;
-      var bar = this.querySelector('.span-bar');
-
-      document.querySelectorAll('#demo .span-bar.active').forEach(function(b) { b.classList.remove('active'); });
-
-      if (activeKey === key) {
-        window.demoDeselect();
-        return;
-      }
-
-      activeKey = key;
-      bar.classList.add('active');
-      panel.innerHTML = renderDetail(key);
-    });
-  });
-})();
-</script>
-
-<!-- ── FAQ accordion toggle ──────────────────────────────── -->
-<script>
-(function(){
-  document.querySelectorAll('.faq-card-q').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      var card = btn.closest('.faq-card');
-      var open = card.classList.toggle('open');
-      btn.setAttribute('aria-expanded', open);
-      var toggle = btn.querySelector('.faq-card-toggle');
-      if (toggle) toggle.textContent = open ? '[ \u2212 ]' : '[ + ]';
-    });
-  });
-})();
-</script>
-
-<!-- ── Scroll fade affordance (mobile only) ──────────────── -->
-<script>
-(function(){
-  function updateFade(wrap) {
-    if (!wrap.scrollWidth) return;
-    var sl = wrap.scrollLeft;
-    wrap.classList.toggle('has-overflow-right', sl + wrap.clientWidth < wrap.scrollWidth - 2);
-    wrap.classList.toggle('has-overflow-left', sl > 2);
-  }
-
-  function updateAll() {
-    document.querySelectorAll('.scroll-fade-wrap').forEach(updateFade);
-  }
-
-  document.querySelectorAll('.scroll-fade-wrap').forEach(function(wrap) {
-    wrap.addEventListener('scroll', function() { updateFade(wrap); });
-  });
-
-  updateAll();
-
-  if ('ResizeObserver' in window) {
-    var ro = new ResizeObserver(updateAll);
-    document.querySelectorAll('.scroll-fade-wrap').forEach(function(wrap) { ro.observe(wrap); });
-  }
-
-  window.addEventListener('resize', updateAll);
-})();
-</script>
-
+<script src="/site.js" defer></script>
 </body>
 </html>
