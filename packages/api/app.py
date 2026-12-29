@@ -1,17 +1,19 @@
-"""Hosted GlassPipe share API — runs on Railway, serves glasspipe.dev/t/<id>."""
+"""Hosted GlassPipe share API — runs on Vercel, serves glasspipe.dev/t/<id>."""
 import json
 import logging
 import os
+import re
 import secrets
 import string
 import time
 from datetime import datetime, timedelta, timezone
 
 from flask import Flask, g, jsonify, render_template, request
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
+from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
 
-from models import Base, SharedTrace
+from database import DatabaseUnavailable, get_session as _get_session
+from models import SharedTrace
 from payload import InvalidPayload, clean_payload, number, parse_dt
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -23,19 +25,6 @@ app = Flask(__name__)
 # Config from environment
 # ---------------------------------------------------------------------------
 
-_DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///glasspipe_shares.db")
-# Railway provides postgres:// but SQLAlchemy 2.x requires postgresql://
-if _DATABASE_URL.startswith("postgres://"):
-    _DATABASE_URL = _DATABASE_URL.replace("postgres://", "postgresql://", 1)
-
-# Append sslmode to URL for Railway Postgres-SSL template
-if _DATABASE_URL.startswith("postgresql://"):
-    if "sslmode" not in _DATABASE_URL:
-        if ".railway.internal" in _DATABASE_URL:
-            _DATABASE_URL += "?sslmode=disable"
-        else:
-            _DATABASE_URL += "?sslmode=require"
-
 _BASE_URL     = os.environ.get("GLASSPIPE_BASE_URL", "https://glasspipe.dev")
 # Comma-separated trace ids that never expire (demo traces linked from the
 # landing page and README — without this they die every TTL window).
@@ -45,22 +34,8 @@ _PINNED_IDS   = {
 _MAX_BYTES    = int(float(os.environ.get("GLASSPIPE_MAX_PAYLOAD_MB", "5")) * 1024 * 1024)
 _TTL_DAYS     = int(os.environ.get("GLASSPIPE_TRACE_TTL_DAYS", "30"))
 
-_engine = create_engine(_DATABASE_URL)
-
 # Also enforced while reading, so an upload that hides its length can't slip by.
 app.config["MAX_CONTENT_LENGTH"] = _MAX_BYTES
-
-
-# ---------------------------------------------------------------------------
-# Database
-# ---------------------------------------------------------------------------
-
-def _init_db() -> None:
-    Base.metadata.create_all(_engine)
-
-
-def _get_session() -> Session:
-    return Session(_engine)
 
 
 # ---------------------------------------------------------------------------
@@ -113,6 +88,21 @@ def _too_large(_error):
     return jsonify({"error": f"Payload too large (max {_MAX_BYTES / (1024 * 1024):g}MB)"}), 413
 
 
+@app.errorhandler(SQLAlchemyError)
+@app.errorhandler(DatabaseUnavailable)
+def _database_down(error):
+    """People get a page, programs get JSON; details only go to our log."""
+    _log.error("database unavailable: %s: %s", type(error).__name__, error)
+    if request.endpoint in ("view_trace", "view_trace_embed"):
+        body = render_template("unavailable.html")
+    elif request.endpoint == "health":
+        body = jsonify({"status": "unavailable", "error": "database unavailable",
+                        "timestamp": _utcnow().isoformat()})
+    else:
+        body = jsonify({"error": "Shared links are temporarily down. Please try again soon."})
+    return body, 503, {"Retry-After": "60", "Cache-Control": "no-store"}
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -120,6 +110,30 @@ def _too_large(_error):
 def _short_id(length: int = 6) -> str:
     alphabet = string.ascii_letters + string.digits
     return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def _find(session, trace_id: str) -> SharedTrace | None:
+    # Postgres rejects some odd text outright, so only look up possible ids.
+    if not re.fullmatch(r"[A-Za-z0-9]{6}", trace_id):
+        return None
+    return session.get(SharedTrace, trace_id)
+
+
+def _count_view(session, trace_id: str, seen: int) -> int:
+    """Add one view and return the new count. Never stops the page from showing."""
+    try:
+        session.execute(
+            update(SharedTrace)
+            .where(SharedTrace.id == trace_id)
+            .values(view_count=SharedTrace.view_count + 1)
+            .execution_options(synchronize_session=False)
+        )
+        session.commit()
+        return seen + 1
+    except SQLAlchemyError as exc:
+        _log.warning("view not counted for %s: %s", trace_id, exc)
+        session.rollback()
+        return seen
 
 
 def _utcnow() -> datetime:
@@ -150,6 +164,9 @@ def _age_string(dt: datetime) -> str:
 
 @app.get("/health")
 def health():
+    """Healthy means links work, so read the table they live in."""
+    with _get_session() as session:
+        session.execute(select(SharedTrace.id).limit(1)).first()
     return jsonify({"status": "ok", "timestamp": _utcnow().isoformat()})
 
 
@@ -168,7 +185,6 @@ def share():
     except InvalidPayload as exc:
         return jsonify({"error": f"invalid payload: {exc}"}), 400
 
-    _init_db()
     now = _utcnow()
     token = secrets.token_urlsafe(24)
 
@@ -197,7 +213,7 @@ def share():
 def get_trace(trace_id):
     """Return the stored payload as JSON."""
     with _get_session() as session:
-        trace = session.get(SharedTrace, trace_id)
+        trace = _find(session, trace_id)
 
     if trace is None:
         return jsonify({"error": "not found"}), 404
@@ -218,7 +234,7 @@ def delete_trace(trace_id):
         return jsonify({"error": "missing delete token"}), 401
 
     with _get_session() as session:
-        trace = session.get(SharedTrace, trace_id)
+        trace = _find(session, trace_id)
         if trace is None:
             return jsonify({"error": "not found"}), 404
         if not secrets.compare_digest(trace.delete_token.encode(), token.encode()):
@@ -260,7 +276,7 @@ def _upgrade(payload):
 def _render_trace(trace_id, embed=False):
     """Shared logic for full-page and embed trace viewers."""
     with _get_session() as session:
-        trace = session.get(SharedTrace, trace_id)
+        trace = _find(session, trace_id)
 
         if trace is None:
             return render_template("404.html"), 404
@@ -274,11 +290,9 @@ def _render_trace(trace_id, embed=False):
         except InvalidPayload:
             return render_template("404.html"), 404
 
-        view_count = (trace.view_count or 0) + 1
-        trace.view_count = view_count
         # Copy what the template needs before commit expires the ORM object.
         trace_created_at = trace.created_at
-        session.commit()
+        view_count = _count_view(session, trace_id, trace.view_count)
 
     run = payload["run"]
     raw_spans = payload["spans"]
@@ -393,6 +407,5 @@ def view_trace_embed(trace_id):
 
 
 if __name__ == "__main__":
-    _init_db()
     port = int(os.environ.get("PORT", 5051))
     app.run(host="0.0.0.0", port=port, debug=False, use_reloader=False)
