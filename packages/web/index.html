@@ -37,9 +37,40 @@
     </nav>
   </header>
   <div class="wrap pitch">
-    <h1>See what your AI agent <span>actually did.</span></h1>
-    <p>Add one line to your Python code. Get a timeline of every step, and a link you can share.</p>
-    <button class="install" type="button" data-copy="pip install glasspipe"><code>pip install glasspipe</code><span aria-live="polite">Copy</span></button>
+    <div class="words">
+      <h1>See what your AI agent actually did.</h1>
+      <p>Add one line to your Python code. Get a timeline of every step, and a link you can share.</p>
+      <button class="install" type="button" data-copy="pip install glasspipe"><code>pip install glasspipe</code><span aria-live="polite">Copy</span></button>
+    </div>
+    <svg class="art" viewBox="105 55 1110 1062" fill="none" aria-hidden="true">
+      <g class="wires">
+        <path d="M681.7 1051V3400"/>
+        <path d="M842.5 1107V1230L960 1348V3400"/>
+        <path d="M556 842V1190L440 1306V3400"/>
+        <path d="M873 124H1330L1450 4H4000"/>
+        <path d="M1190 500H1330L1450 380H4000"/>
+        <path d="M1202 615H4000"/>
+        <path d="M1180 740H1330L1450 860H4000"/>
+      </g>
+      <g class="pulses">
+        <path d="M681.7 1051V3400" pathLength="100" style="--delay:1.5s"/>
+        <path d="M842.5 1107V1230L960 1348V3400" pathLength="100" style="--delay:2.4s"/>
+        <path d="M556 842V1190L440 1306V3400" pathLength="100" style="--delay:3.3s"/>
+        <path d="M1190 500H1330L1450 380H4000" pathLength="100" style="--delay:0.4s"/>
+        <path d="M1202 615H4000" pathLength="100" style="--delay:2.8s"/>
+        <path d="M1180 740H1330L1450 860H4000" pathLength="100" style="--delay:1.9s"/>
+      </g>
+      <path d="M873 66.5H525A411 416.5 0 0 0 525 899.5H590.5V785H525A293 301.5 0 0 1 525 182H873Z" fill="#1b0c05"/>
+      <path d="M572 388.5H918A227 227 0 0 1 918 842.5H785" stroke="#ffffff" stroke-width="113.5"/>
+      <path d="M842.5 842V1107" stroke="#ffffff" stroke-width="115"/>
+      <circle cx="397.5" cy="576" r="40" fill="#1b0c05"/>
+      <path d="M459 575.3H901" stroke="#1b0c05" stroke-width="25"/>
+      <ellipse cx="959" cy="584.5" rx="38" ry="34" fill="#ffffff"/>
+      <path d="M988 588C995 630 971 662 935 662H780A98.3 98 0 0 0 681.7 760V950" stroke="#ffffff" stroke-width="25"/>
+      <circle cx="681.7" cy="1011" r="40" fill="#ffffff"/>
+      <path class="spark light" d="M459 575.3H901" pathLength="100"/>
+      <path class="spark dark" d="M988 588C995 630 971 662 935 662H780A98.3 98 0 0 0 681.7 760V950" pathLength="100"/>
+    </svg>
   </div>
 </div>
 
@@ -47,11 +78,24 @@
 <section class="run" aria-labelledby="run-title">
   <div class="wrap">
     <div class="run-head">
-      <h2 id="run-title">Why did this reply take 7.4 seconds?</h2>
-      <p>The payment service timed out twice. Select any step to see what went in and what came out.</p>
+      <div>
+        <h2 id="run-title">Why did this reply take 7.4 seconds?</h2>
+        <p>The payment service timed out twice. Drag the marker through the run, or select a step to see what went in and what came out.</p>
+      </div>
+      <dl class="meters">
+        <div><dt>Time</dt><dd id="m-time">7.4s</dd></div>
+        <div><dt>Tokens</dt><dd id="m-tokens">1,090</dd></div>
+        <div><dt>Cost</dt><dd id="m-cost">$0.0020</dd></div>
+      </dl>
     </div>
     <div class="run-body">
-      <div class="steps" id="steps">
+      <div class="deck" id="deck">
+        <div class="ruler">
+          <button type="button" id="play" hidden>Replay</button>
+          <div class="ticks" aria-hidden="true"><span style="--s:0">0s</span><span style="--s:1">1s</span><span style="--s:2">2s</span><span style="--s:3">3s</span><span style="--s:4">4s</span><span style="--s:5">5s</span><span style="--s:6">6s</span><span style="--s:7">7s</span></div>
+        </div>
+        <input class="scrub" id="scrub" type="range" min="0" max="7.4" step="0.05" value="7.4" aria-label="Position in the run, in seconds" hidden>
+        <div class="steps" id="steps">
         <button type="button" data-step="understand" style="--s:0;--d:1.2"><span>understand_question</span><i class="ai"></i><b>1.2s</b></button>
         <button type="button" data-step="customer" style="--s:1.2;--d:.4"><span>find_customer</span><i></i><b>0.4s</b></button>
         <button type="button" data-step="refund" style="--s:1.6;--d:4"><span>check_refund</span><i></i><b>4.0s</b></button>
@@ -59,8 +103,10 @@
         <button type="button" data-step="try2" class="child" style="--s:3.1;--d:1.5"><span>payments_api <em>failed</em></span><i class="bad"></i><b>1.5s</b></button>
         <button type="button" data-step="try3" class="child" style="--s:4.6;--d:1"><span>payments_api</span><i></i><b>1.0s</b></button>
         <button type="button" data-step="reply" style="--s:5.6;--d:1.8"><span>write_reply</span><i class="ai"></i><b>1.8s</b></button>
+        </div>
+        <div class="lane" aria-hidden="true"><div class="marker"></div></div>
       </div>
-      <div class="detail" id="detail" aria-live="polite">
+      <div class="detail" id="detail">
         <h3>payments_api</h3>
         <p>Tool, 1.5s, <em>failed</em></p>
         <h4>In</h4>
@@ -69,34 +115,36 @@
         <pre>Timed out after 1.5 seconds</pre>
       </div>
     </div>
-    <p class="small">A sample run. Black is an AI call, sand is a tool, orange is a failure.</p>
+    <p class="small">A sample run. <i class="key ai"></i> AI call <i class="key"></i> Tool <i class="key bad"></i> Failure</p>
   </div>
 </section>
 
 <section id="how"><div class="wrap">
   <h2>From install to answer in three steps</h2>
-  <div class="three">
-    <div>
+  <ol class="three">
+    <li>
       <h3>Install it</h3>
       <p>Works with Python 3.10 and newer. No account, no key.</p>
-      <pre class="code">pip install glasspipe</pre>
-    </div>
-    <div>
+      <pre class="code"><b>$</b> pip install glasspipe</pre>
+    </li>
+    <li>
       <h3>Add one line</h3>
       <p>OpenAI and Anthropic calls inside your function are recorded for you.</p>
       <pre class="code"><u>from</u> glasspipe <u>import</u> trace
 
-<u>@trace</u>
+<mark>@trace</mark>
 <u>def</u> my_agent(question):
     ...</pre>
-    </div>
-    <div>
+    </li>
+    <li>
       <h3>Open the timeline</h3>
       <p>It runs on your own computer, and so does the data.</p>
-      <pre class="code">glasspipe dashboard</pre>
-    </div>
-  </div>
-  <p class="aside">No agent yet? Run <code>glasspipe demo</code> first to fill the dashboard with sample runs.</p>
+      <pre class="code"><s># optional: sample runs</s>
+<b>$</b> glasspipe demo
+
+<b>$</b> glasspipe dashboard</pre>
+    </li>
+  </ol>
 </div></section>
 
 <section class="share"><div class="wrap">
@@ -106,19 +154,25 @@
     <p>Before anything is sent, common secrets are hidden and you see exactly what will go out. No tool catches everything, so you always get the final look.</p>
     <a class="button" href="https://glasspipe.dev/t/7sq3QX">Open a shared run</a>
   </div>
-  <div class="swap">
-    <div><h3>On your computer</h3>
-<pre class="code">{
+  <div class="guard" id="guard">
+    <div class="guard-head"><h3 id="guard-title">In the shared link</h3><button type="button" id="guard-toggle" hidden>Show the original</button></div>
+    <div class="layers">
+      <pre class="code raw" id="raw" aria-hidden="true">{
   "customer": "ann@example.com",
-  "api_key": "sk-ant-93hf…",
+  "phone": "415-555-0132",
+  "card": "4242 4242 4242 4242",
+  "api_key": "sk-ant-93hf-example",
   "question": "Where is my refund?"
-}</pre></div>
-    <div><h3>In the shared link</h3>
-<pre class="code">{
+}</pre>
+      <pre class="code safe" id="safe">{
   "customer": "<mark>[REDACTED:email]</mark>",
+  "phone": "<mark>[REDACTED:phone_us]</mark>",
+  "card": "<mark>[REDACTED:credit_card]</mark>",
   "api_key": "<mark>[REDACTED:sensitive_field]</mark>",
   "question": "Where is my refund?"
-}</pre></div>
+}</pre>
+      <div class="scan"></div>
+    </div>
   </div>
 </div></section>
 
