@@ -6,8 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import exists, func, or_, select
 
-from glasspipe.instruments.anthropic_patch import _PRICING as _ANTHROPIC_PRICING, _normalize_model as _norm_anthropic
-from glasspipe.instruments.openai_patch import _PRICING as _OPENAI_PRICING, _normalize_model as _norm_openai
+from glasspipe.pricing import span_cost
 from glasspipe.storage import Run, Span, get_session
 
 PAGE_SIZE = 20
@@ -53,26 +52,18 @@ def _number(value) -> float:
 # Cost
 # ---------------------------------------------------------------------------
 
-def _price(model):
-    for prices, normalize in ((_OPENAI_PRICING, _norm_openai), (_ANTHROPIC_PRICING, _norm_anthropic)):
-        price = prices.get(model) or prices.get(normalize(model))
-        if price:
-            return price
-    return None
-
-
-def step_usage(meta: dict) -> dict:
+def step_usage(meta: dict, status: str = "ok") -> dict:
     """Tokens and cost of one AI call. The cost is None when it isn't known."""
     tokens_in = int(_number(meta.get("prompt_tokens")))
     tokens_out = int(_number(meta.get("completion_tokens")))
     model = meta.get("model") if isinstance(meta.get("model"), str) else None
-    cost = _number(meta.get("cost_usd")) or None
-    if cost is None and model and (tokens_in or tokens_out):
-        price = _price(model)
-        if price:
-            cost = (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
-    return {"model": model, "tokens_in": tokens_in, "tokens_out": tokens_out,
-            "tokens": tokens_in + tokens_out, "cost": cost}
+    cost = span_cost(meta)
+    return {
+        "model": model, "tokens_in": tokens_in, "tokens_out": tokens_out,
+        "tokens": tokens_in + tokens_out, "cached": int(_number(meta.get("cached_tokens"))), "cost": cost,
+        # A failed or unfinished call has no cost to know, so it isn't a gap in the total
+        "unpriced": cost is None and bool(model) and (status == "ok" or tokens_in + tokens_out > 0),
+    }
 
 
 def total_usage(usages: list[dict]) -> dict:
@@ -84,8 +75,7 @@ def total_usage(usages: list[dict]) -> dict:
         "tokens": sum(u["tokens"] for u in usages),
         "cost": sum(known) if known else (None if usages else 0),
         # Models used without a known price, so the total is too low
-        "unpriced": sorted({u["model"] or "an unnamed model" for u in usages
-                            if u["cost"] is None and u["tokens"]}),
+        "unpriced": sorted({u["model"] for u in usages if u["unpriced"]}),
     }
 
 
@@ -168,7 +158,7 @@ def load_steps(session, run: Run, now: datetime | None = None) -> tuple[list[dic
             "parent_id": sp.parent_span_id, "has_children": sp.id in parents,
             "start_ms": start, "duration_ms": duration,
             "left": round(left, 3), "width": round(min(max(duration / total * 100, 0.3), 100 - left), 3),
-            "usage": step_usage(meta) if sp.kind == "llm" else None,
+            "usage": step_usage(meta, sp.status) if sp.kind == "llm" else None,
         })
     return steps, total
 
@@ -287,7 +277,7 @@ def load_runs(query="", status="", version="", agent="", show=PAGE_SIZE) -> dict
             "id": run.id, "name": run.name, "version": run.agent_version, "status": run.status,
             "error": run.error_message, "started_at": run.started_at, "duration_ms": duration,
             "steps": len(spans),
-            "usage": total_usage([step_usage(parse_object(sp.metadata_json)) for sp in spans if sp.kind == "llm"]),
+            "usage": total_usage([step_usage(parse_object(sp.metadata_json), sp.status) for sp in spans if sp.kind == "llm"]),
             # Where the failure began, not the steps around it that failed because of it
             "failed_step": next((sp.name for sp in failed if sp.id not in passed_up), None),
             "last_step": spans[-1].name if spans else None,
@@ -392,17 +382,7 @@ def check_anomalies(run_id: str) -> list[dict]:
                     })
 
             # CHECK 2 — Cost spike
-            total_cost = 0.0
-            for sp in spans:
-                if sp.metadata_json and sp.status == "ok":
-                    meta = parse_object(sp.metadata_json)
-                    if meta:
-                        cost = meta.get("cost_usd")
-                        if cost is not None:
-                            try:
-                                total_cost += float(cost)
-                            except (TypeError, ValueError):
-                                pass
+            total_cost = sum(span_cost(parse_object(sp.metadata_json)) or 0 for sp in spans if sp.kind == "llm")
             threshold = float(os.environ.get("GLASSPIPE_COST_ALERT_USD", "0.50"))
             if total_cost > threshold:
                 anomalies.append({

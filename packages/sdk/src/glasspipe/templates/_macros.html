@@ -15,9 +15,16 @@
 </svg>
 {%- endmacro %}
 
+{% macro fields(values) %}
+<dl class="box">
+  {% for name, item in values.items() %}<div><dt>{{ name }}</dt><dd>{{ item if item is string else item | pretty }}</dd></div>{% endfor %}
+</dl>
+{%- endmacro %}
+
 {% macro block(label, value) %}
 {% if value is not none %}
 {% set talk = value | messages %}
+{% set reply = value | reply %}
 {% set text = value if value is string else (value.text if value is mapping and value | length == 1 and value.text is string else none) %}
 <section class="data">
   <h4>{{ label }}<button type="button" class="copy" data-copy>Copy</button></h4>
@@ -27,12 +34,21 @@
     <div{% if message.role == 'assistant' %} class="reply"{% endif %}><b>{{ {'system': 'Instructions', 'user': 'User', 'assistant': 'AI', 'tool': 'Tool'}.get(message.role, message.role) }}</b><p data-text>{{ message.text }}</p></div>
     {% endfor %}
   </div>
+  {% elif reply %}
+  {% if reply.text %}<p class="box">{{ reply.text }}</p>{% endif %}
+  {% if reply.refusal %}<p class="box">{{ reply.refusal }}</p>{% endif %}
+  {% for call in reply.tool_calls %}
+  <div class="asked">
+    <p>{{ icon('tool') }} {{ 'Used' if call.run_by_provider else 'Asked for' }} <b>{{ call.name }}</b></p>
+    {% if call.arguments is simple %}{{ fields(call.arguments) }}{% elif call.arguments %}<pre class="box">{{ call.arguments if call.arguments is string else call.arguments | pretty }}</pre>{% endif %}
+  </div>
+  {% endfor %}
+  {% if reply.thinking %}<details><summary>What it was thinking</summary><p class="box">{{ reply.thinking }}</p></details>{% endif %}
+  <span hidden data-text>{{ value | pretty }}</span>
   {% elif text is not none %}
   <p class="box" data-text>{{ text }}</p>
   {% elif value is simple %}
-  <dl class="box">
-    {% for name, item in value.items() %}<div><dt>{{ name }}</dt><dd>{{ item if item is string else item | pretty }}</dd></div>{% endfor %}
-  </dl>
+  {{ fields(value) }}
   <span hidden data-text>{{ value | pretty }}</span>
   {% else %}
   <pre class="box" data-text>{{ value | pretty }}</pre>

@@ -188,8 +188,59 @@ def is_simple(value) -> bool:
     )
 
 
+def _count(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def step_notes(meta: dict) -> list[dict]:
+    """What else is worth knowing about an AI call, in sentences.
+    ``warn`` marks the ones that can explain a bad result."""
+    notes = []
+    stop = meta.get("stop_reason")
+    if stop in ("length", "max_tokens", "max_output_tokens", "model_context_window_exceeded"):
+        notes.append({"text": "The answer was cut off because it reached its length limit.", "warn": True})
+    elif stop in ("refusal", "content_filter"):
+        notes.append({"text": "The model declined to answer.", "warn": True})
+    if meta.get("stream_status") == "stopped_early":
+        notes.append({"text": "Your program stopped reading before the answer was finished.", "warn": True})
+    if retries := _count(meta.get("retries")):
+        notes.append({"text": f"It had to try again {'once' if retries == 1 else f'{retries} times'}.", "warn": True})
+    if cached := _count(meta.get("cached_tokens")):
+        notes.append({"text": f"{cached:,} of the tokens it read came from the cache, which is cheaper."})
+    first = meta.get("time_to_first_token_ms")
+    if isinstance(first, (int, float)) and not isinstance(first, bool):
+        notes.append({"text": f"The first words arrived after {format_duration(first)}."})
+    return notes
+
+
+def _text(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def describe_error(meta: dict, message: str | None) -> str | None:
+    """The kind of error and where it happened, unless the message already says it."""
+    kind, where = _text(meta.get("error_type")), _text(meta.get("error_at"))
+    said = [f"Error type: {kind}." if kind and kind != message else "", f"It happened at {where}." if where else ""]
+    return " ".join(filter(None, said)) or None
+
+
+@app.template_filter("reply")
+def as_reply(value) -> dict | None:
+    """An AI answer that holds more than text, or None if this isn't one."""
+    if not isinstance(value, dict) or not value.keys() <= {"text", "tool_calls", "thinking", "refusal"}:
+        return None
+    calls = value.get("tool_calls") or []
+    if not isinstance(calls, list) or not all(isinstance(c, dict) and _text(c.get("name")) for c in calls):
+        return None
+    if any(value.get(key) and not _text(value[key]) for key in ("text", "thinking", "refusal")):
+        return None
+    if not (calls or value.get("thinking") or value.get("refusal")):
+        return None
+    return {**value, "tool_calls": calls}
+
+
 KIND_NAMES = {"llm": "AI call", "tool": "Tool", "agent": "Agent", "custom": "Step"}
-app.jinja_env.globals.update(KIND_NAMES=KIND_NAMES, describe_run=describe_run)
+app.jinja_env.globals.update(KIND_NAMES=KIND_NAMES, describe_run=describe_run, describe_error=describe_error)
 
 
 # ---------------------------------------------------------------------------
@@ -281,8 +332,12 @@ def _step_context(session, span_id: str) -> dict | None:
         return None
     run = session.get(Run, span.run_id)
     metadata = data.parse_object(span.metadata_json)
-    usage = data.step_usage(metadata) if span.kind == "llm" else None
-    shown = {"model", "prompt_tokens", "completion_tokens", "cost_usd", "latency_ms"} if usage else set()
+    usage = data.step_usage(metadata, span.status) if span.kind == "llm" else None
+    # Said elsewhere on the page, so not repeated under "Extra details"
+    shown = {"error_at", "error_type"} if span.error_message else set()
+    if usage:
+        shown |= {"model", "prompt_tokens", "completion_tokens", "cost_usd", "latency_ms", "cached_tokens",
+                  "retries", "time_to_first_token_ms"}
     return {
         "span": span,
         "duration_ms": data.ms_between(span.started_at, span.ended_at) if span.ended_at else None,
@@ -291,6 +346,8 @@ def _step_context(session, span_id: str) -> dict | None:
         "output": data.parse_json(span.output_json),
         "metadata": {k: v for k, v in metadata.items() if k not in shown and v is not None},
         "usage": usage,
+        "error_note": describe_error(metadata, span.error_message),
+        "notes": step_notes(metadata) if usage else [],
         "context": data.context_use(usage) if usage else None,
     }
 

@@ -5,29 +5,22 @@ but realistic token counts and real pricing so cost views render properly.
 """
 import time
 
+from glasspipe.pricing import cost_usd
 from glasspipe.trace import trace, span
 
-_GPT4O_IN = 2.50 / 1_000_000
-_GPT4O_OUT = 10.00 / 1_000_000
-_HAIKU_IN = 0.80 / 1_000_000
-_HAIKU_OUT = 4.00 / 1_000_000
-
-
-def _llm(name, model, prompt_tokens, completion_tokens, in_price, out_price,
-         input_data, output_text, sleep=0.12):
+def _llm(name, model, prompt_tokens, completion_tokens,
+         input_data, output_text, sleep=0.12, tool_calls=None):
     with span(name, kind="llm") as s:
         time.sleep(sleep)
         s.record(
             input=input_data,
-            output={"text": output_text},
+            output={"text": output_text, **({"tool_calls": tool_calls} if tool_calls else {})},
             metadata={
                 "model": model,
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "latency_ms": round(sleep * 1000, 1),
-                "cost_usd": round(
-                    prompt_tokens * in_price + completion_tokens * out_price, 8
-                ),
+                "cost_usd": cost_usd(model, prompt_tokens, completion_tokens),
             },
         )
 
@@ -57,7 +50,6 @@ def _research_agent_impl(topic: str, thorough: bool) -> str:
 
     _llm(
         "synthesize", "gpt-4o", 2210 if thorough else 910, 240,
-        _GPT4O_IN, _GPT4O_OUT,
         {"messages": [
             {"role": "system", "content": "Combine the findings into a short, sourced brief."},
             {"role": "user", "content": f"Topic: {topic}\nSources: " + ", ".join(r["url"] for r in sources)},
@@ -85,10 +77,10 @@ research_agent_v2 = trace(name="research_agent", version="v1.3.0")(
 def support_agent(ticket: str, fail: bool = False) -> str:
     _llm(
         "classify_intent", "claude-haiku-4-5", 340, 18,
-        _HAIKU_IN, _HAIKU_OUT,
         {"ticket": ticket},
-        '{"intent": "billing.duplicate_charge", "priority": "high"}',
+        "This looks like a billing problem, so I need the account first.",
         sleep=0.07,
+        tool_calls=[{"id": "call_1", "name": "fetch_account", "arguments": {"customer_id": "cus_1042"}}],
     )
 
     with span("fetch_account", kind="tool") as s:
@@ -108,7 +100,6 @@ def support_agent(ticket: str, fail: bool = False) -> str:
 
     _llm(
         "draft_reply", "gpt-4o", 1180, 160,
-        _GPT4O_IN, _GPT4O_OUT,
         {"ticket": ticket, "account": account},
         "Hi — the second $49 charge is a pending authorization and will drop off…",
         sleep=0.21,

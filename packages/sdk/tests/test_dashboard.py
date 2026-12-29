@@ -1,4 +1,5 @@
 """Flask test-client tests for the local dashboard."""
+import json
 import re
 
 import pytest
@@ -231,6 +232,54 @@ def test_an_agent_that_works_again_is_no_longer_an_alert(client):
     _add_run("f", name="flaky", status="error", ago_days=1, error_message="broke")
     _add_run("w", name="flaky")
     assert "flaky failed" not in client.get("/").get_data(as_text=True)
+
+
+def _step_page(client, meta, **extra):
+    _add_run("ai", [("call", None, "ask", "llm", 0, 1, {"metadata_json": json.dumps(meta), **extra})])
+    return client.get("/span/call").get_data(as_text=True)
+
+
+def test_tool_requests_are_shown_in_words(client):
+    out = {"text": "Let me look.", "thinking": "Need the order.", "tool_calls": [
+        {"id": "1", "name": "find_order", "arguments": {"order": "A-7"}},
+        {"id": "2", "name": "web_search", "arguments": '{"cut', "run_by_provider": True}]}
+    html = _step_page(client, {"model": "gpt-4o"}, output_json=json.dumps(out))
+    assert "Asked for <b>find_order</b>" in html and "<dd>A-7</dd>" in html
+    assert "Used <b>web_search</b>" in html
+    assert "What it was thinking" in html
+
+
+@pytest.mark.parametrize("output", [
+    {"tool_calls": "x"}, {"tool_calls": [1]}, {"tool_calls": [{"name": None}]}, {"text": 5, "refusal": "no"},
+    {"tool_calls": [{"name": "t", "arguments": None}]}, {"thinking": ["a"]}])
+def test_odd_answers_still_open(client, output):
+    _step_page(client, {"model": "gpt-4o"}, output_json=json.dumps(output))
+    assert client.get("/span/call").status_code == 200
+
+
+def test_step_says_what_can_explain_a_bad_answer(client):
+    html = _step_page(client, {"model": "gpt-4o", "stop_reason": "length", "retries": 2, "cached_tokens": 1200,
+                               "stream_status": "stopped_early", "time_to_first_token_ms": 400})
+    for text in ("cut off", "try again 2 times", "1,200 of the tokens", "stopped reading", "after 0.40s"):
+        assert text in html, text
+
+
+def test_cost_counts_cached_tokens_and_skips_failed_calls(client):
+    cached = {"model": "gpt-4o", "prompt_tokens": 1_000_000, "completion_tokens": 0, "cached_tokens": 1_000_000}
+    failed = {"model": "gpt-4o", "prompt_tokens": None, "completion_tokens": None, "cost_usd": None}
+    _add_run("c", [("c1", None, "a", "llm", 0, 1, {"metadata_json": json.dumps(cached)}),
+                   ("c2", None, "b", "llm", 1, 1, {"metadata_json": json.dumps(failed), "status": "error",
+                                                   "error_message": "timeout"})])
+    assert "This run cost $1.25" in client.get("/run/c").get_data(as_text=True)
+    assert "price unknown" not in client.get("/span/c2").get_data(as_text=True)
+
+
+def test_failures_show_where_in_the_code(client):
+    where = json.dumps({"error_type": "KeyError", "error_at": "agent.py:42 in load_page"})
+    _add_run("w", [("w1", None, "load", "tool", 0, 1, {
+        "status": "error", "error_message": "missing", "metadata_json": where})],
+        status="error", error_message="missing", metadata_json=where)
+    assert client.get("/run/w").get_data(as_text=True).count("Error type: KeyError. It happened at agent.py:42 in load_page.") == 2
 
 
 @pytest.mark.parametrize("ms, text", [

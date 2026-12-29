@@ -159,6 +159,12 @@ h1 .tag { background: var(--sheet); vertical-align: 5px; }
 #details h3 + p { margin-top: 4px; }
 .failure { margin-top: 16px; padding: 12px 14px; border-radius: 8px; box-shadow: inset 0 0 0 1.5px var(--orange); overflow-wrap: anywhere; }
 .failure b { display: block; color: var(--orange-text); }
+.failure .soft { display: block; margin-top: 4px; }
+.notes { margin-top: 14px; padding-left: 18px; color: var(--soft); }
+.notes .warn { color: var(--ink); font-weight: 600; }
+.notes .warn::marker { color: var(--orange); }
+.asked { margin-top: 8px; }
+.asked p { margin-bottom: 6px; }
 .data { margin-top: 20px; }
 .data h4 { display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 15px; font-weight: 650; }
 .box { padding: 12px 14px; border-radius: 8px; background: var(--tint); overflow-wrap: anywhere; max-height: 420px; overflow-y: auto; }

@@ -24,7 +24,7 @@
 </div>
 
 {% if run.status == 'error' %}
-<div class="alert"><span><b>It failed{% if culprit and culprit.mark == 'failed' %} at {{ culprit.name }}{% endif %}</b>{% if run.error_message %}<span>{{ run.error_message }}</span>{% endif %}</span></div>
+<div class="alert"><span><b>It failed{% if culprit and culprit.mark == 'failed' %} at {{ culprit.name }}{% endif %}</b>{% if run.error_message %}<span>{{ run.error_message }}</span>{% endif %}{% if describe_error(metadata, run.error_message) %}<span>{{ describe_error(metadata, run.error_message) }}</span>{% endif %}</span></div>
 {% elif warnings %}
 <div class="alert"><span><b>This may need a look</b>{% for warning in warnings %}<span>{{ warning.message }}</span>{% endfor %}</span></div>
 {% endif %}
@@ -52,7 +52,7 @@
       {% endfor %}
     </div>
     <aside id="details" aria-label="Step details" aria-live="polite">
-      {% if details %}{% with span = details.span, metadata = details.metadata, input = details.input, output = details.output, usage = details.usage, context = details.context, duration_ms = details.duration_ms %}{% include "_step.html" %}{% endwith %}
+      {% if details %}{% with span = details.span, metadata = details.metadata, input = details.input, output = details.output, usage = details.usage, context = details.context, duration_ms = details.duration_ms, notes = details.notes, error_note = details.error_note %}{% include "_step.html" %}{% endwith %}
       {% else %}<p class="soft">Pick a step to see what went in and what came out.</p>{% endif %}
     </aside>
   </div>
