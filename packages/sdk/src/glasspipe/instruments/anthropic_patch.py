@@ -1,123 +1,168 @@
-"""Monkey-patch for anthropic.resources.messages.Messages.create (sync only)."""
-import time
+"""Records calls made with the Anthropic client: Messages, including beta."""
+from glasspipe import pricing
+from glasspipe.instruments._llm import (
+    Reply, count, count_retries, get, install, items, record_async, record_stream_helper, record_sync, tool_call,
+    uninstall, words,
+)
 
-from glasspipe.trace import _current_run_id, _current_span_id, _new_id, _safe_write
-from glasspipe import storage
-
-_PRICING: dict[str, tuple[float, float]] = {
-    "claude-opus-4-5":   (15.00, 75.00),
-    "claude-sonnet-4-5": (3.00,  15.00),
-    "claude-haiku-4-5":  (0.80,   4.00),
-    "claude-3-5-sonnet": (3.00,  15.00),
-    "claude-3-5-haiku":  (0.80,   4.00),
-    "claude-3-opus":     (15.00, 75.00),
-    "claude-3-haiku":    (0.25,   1.25),
-}
+# The dashboard still imports these two names. Prices live in glasspipe.pricing.
+_PRICING = {model: (price.input, price.output) for model, price in pricing.ANTHROPIC.items()}
+_normalize_model = pricing.normalize_model
 
 
-def _normalize_model(model: str) -> str:
-    if not model:
-        return model
-    base = model.split("-202")[0].split("-2024")[0].split("-2025")[0]
-    if base.startswith("claude-3-5-"):
-        base = "claude-3-5-" + base.split("claude-3-5-")[1].split("-202")[0]
-    return base
+class MessagesReader:
+    """client.messages and client.beta.messages"""
 
-_original = None
+    span_name = "anthropic.messages"
+
+    def prompt(self, kwargs):
+        # Anthropic takes the system prompt separately. Put it first, where
+        # OpenAI has it, so that every recorded prompt reads the same way.
+        messages, system = kwargs.get("messages"), kwargs.get("system")
+        if isinstance(system, (str, list)) and system and isinstance(messages, (list, tuple)):
+            return [{"role": "system", "content": system}, *messages]
+        return messages
+
+    def also_send(self, client, kwargs) -> None:
+        return None  # Anthropic always reports tokens
+
+    def collector(self):
+        return MessagesCollector()
+
+    def read(self, response) -> Reply:
+        reply = Reply(model=words(response, "model"), stop_reason=words(response, "stop_reason"))
+        self.add_blocks(reply, items(response, "content"))
+        self.add_usage(reply, get(response, "usage"))
+        return reply
+
+    @staticmethod
+    def add_blocks(reply: Reply, blocks) -> None:
+        texts, thoughts = [], []
+        for block in blocks:
+            kind = words(block, "type")
+            if kind in ("tool_use", "server_tool_use", "mcp_tool_use"):
+                reply.tool_calls.append(tool_call(
+                    words(block, "name"), get(block, "input"), words(block, "id"),
+                    by_provider=kind != "tool_use",
+                ))
+            elif kind == "thinking":
+                thoughts.append(words(block, "thinking"))
+            elif kind in ("text", None):
+                texts.append(words(block, "text"))
+        reply.text = "".join(filter(None, texts)) or None
+        reply.thinking = "\n\n".join(filter(None, thoughts)) or None
+
+    @staticmethod
+    def add_usage(reply: Reply, usage) -> None:
+        fresh = count(usage, "input_tokens")
+        reply.cached_tokens = count(usage, "cache_read_input_tokens")
+        reply.cache_write_tokens = count(usage, "cache_creation_input_tokens")
+        reply.cache_write_long_tokens = count(usage, "cache_creation", "ephemeral_1h_input_tokens")
+        if fresh is not None:
+            # Anthropic counts cached input separately; "input" here is all of it.
+            reply.input_tokens = fresh + (reply.cached_tokens or 0) + (reply.cache_write_tokens or 0)
+        reply.output_tokens = count(usage, "output_tokens")
+        reply.reasoning_tokens = count(usage, "output_tokens_details", "thinking_tokens")
+        reply.web_searches = count(usage, "server_tool_use", "web_search_requests")
+        reply.us_only = words(usage, "inference_geo") == "us"
+        if words(usage, "speed") == "fast":
+            reply.service_tier = "fast"
+        elif words(usage, "service_tier") == "priority":
+            # Capacity bought in advance at a private price. Not OpenAI's
+            # "priority", which is their name for the fast service.
+            reply.service_tier = "prepaid"
 
 
-def _compute_cost(model: str, input_tokens: int, output_tokens: int) -> float:
-    inp, out = _PRICING.get(model, _PRICING.get(_normalize_model(model), (0.0, 0.0)))
-    return (input_tokens * inp + output_tokens * out) / 1_000_000
+class MessagesCollector:
+    """Puts the pieces of a streamed message back together."""
 
+    _USAGE = (
+        "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens",
+        "cache_creation", "output_tokens_details", "server_tool_use", "inference_geo", "speed", "service_tier",
+    )
 
-def _make_wrapper(original):
-    def wrapper(self, *args, **kwargs):
-        if _current_run_id.get() is None:
-            return original(self, *args, **kwargs)
+    def __init__(self) -> None:
+        self._model: str | None = None
+        self._stop_reason: str | None = None
+        self._usage: dict = {}
+        self._blocks: dict = {}  # position -> block, with its pieces so far
 
-        span_id = _new_id()
-        run_id = _current_run_id.get()
-        parent_span_id = _current_span_id.get()
-        messages = kwargs.get("messages") or (args[0] if args else None)
-        model = kwargs.get("model") or (args[1] if len(args) > 1 else "unknown")
+    @property
+    def finished(self) -> bool:
+        return self._stop_reason is not None
 
-        _safe_write(
-            storage.write_span_start,
-            span_id, run_id, parent_span_id, "llm", "anthropic.messages",
-        )
-        token = _current_span_id.set(span_id)
-        t0 = time.monotonic()
-        status = "ok"
-        error_message = None
-        response = None
-        try:
-            response = original(self, *args, **kwargs)
-            return response
-        except Exception as exc:
-            status = "error"
-            error_message = str(exc)
-            raise
-        finally:
-            latency_ms = round((time.monotonic() - t0) * 1000, 2)
-            _current_span_id.reset(token)
+    def is_usage_only(self, event) -> bool:
+        return False
 
-            input_tokens = 0
-            output_tokens = 0
-            output_text = None
-            is_stream = kwargs.get("stream", False)
-            if response is not None:
-                try:
-                    usage = response.usage
-                    input_tokens = usage.input_tokens
-                    output_tokens = usage.output_tokens
-                    model = response.model or model
-                    output_text = response.content[0].text
-                except Exception:
-                    pass
-
-            meta = {
-                "model": model,
-                "prompt_tokens": input_tokens,
-                "completion_tokens": output_tokens,
-                "latency_ms": latency_ms,
-                "cost_usd": _compute_cost(model, input_tokens, output_tokens),
+    def add(self, event) -> bool:
+        kind = words(event, "type")
+        if kind == "message_start":
+            self._model = words(event, "message", "model")
+            self._add_usage(get(event, "message", "usage"))
+            # A first guess. The real count only comes with the last events.
+            self._usage.pop("output_tokens", None)
+        elif kind == "message_delta":
+            self._stop_reason = words(event, "delta", "stop_reason") or self._stop_reason
+            self._add_usage(get(event, "usage"))
+        elif kind == "content_block_start":
+            block = get(event, "content_block")
+            self._blocks[get(event, "index")] = {
+                "type": words(block, "type"), "id": get(block, "id"), "name": get(block, "name"),
+                "input": get(block, "input"), "pieces": [words(block, "text") or words(block, "thinking") or ""],
             }
-            if is_stream:
-                meta["stream"] = True
+        elif kind == "content_block_delta":
+            delta = get(event, "delta")
+            piece = words(delta, "text") or words(delta, "thinking") or words(delta, "partial_json")
+            block = self._blocks.get(get(event, "index"))
+            if piece and block is not None:
+                block["pieces"].append(piece)
+                return True
+        return False
 
-            _safe_write(
-                storage.write_span_end,
-                span_id,
-                status,
-                messages,
-                {"text": output_text},
-                meta,
-                error_message,
-            )
+    def _add_usage(self, usage) -> None:
+        for key in self._USAGE:
+            if get(usage, key) is not None:
+                self._usage[key] = get(usage, key)
 
-    return wrapper
+    def reply(self) -> Reply:
+        reply = Reply(model=self._model, stop_reason=self._stop_reason)
+        blocks = []
+        for block in self._blocks.values():
+            whole = "".join(block["pieces"])
+            blocks.append({**block, "text": whole, "thinking": whole, "input": whole or block["input"]})
+        MessagesReader.add_blocks(reply, blocks)
+        MessagesReader.add_usage(reply, self._usage)
+        return reply
+
+
+_MESSAGES = "anthropic.resources.messages"
+_BETA = "anthropic.resources.beta.messages"
+
+_PLAN = [
+    (module, class_name, method, wrap, MessagesReader())
+    for module in (_MESSAGES, _BETA)
+    for class_name, wrap in (("Messages", record_sync), ("AsyncMessages", record_async))
+    for method in ("create", "parse")
+] + [
+    (module, class_name, "stream", record_stream_helper, MessagesReader())
+    for module in (_MESSAGES, _BETA)
+    for class_name in ("Messages", "AsyncMessages")
+]
+
+_original: list[tuple] | None = None  # what patch() replaced
 
 
 def patch() -> None:
     global _original
-    if _original is not None:
-        return
-    try:
-        import anthropic.resources.messages as _mod
-        _original = _mod.Messages.create
-        _mod.Messages.create = _make_wrapper(_original)
-    except ImportError:
-        pass
+    if _original is None:
+        replaced = install(_PLAN)
+        if replaced:
+            count_retries("anthropic", replaced)
+            _original = replaced
 
 
 def unpatch() -> None:
     global _original
-    if _original is None:
-        return
-    try:
-        import anthropic.resources.messages as _mod
-        _mod.Messages.create = _original
+    if _original is not None:
+        uninstall(_original)
         _original = None
-    except ImportError:
-        pass

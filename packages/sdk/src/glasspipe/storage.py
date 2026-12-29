@@ -1,11 +1,13 @@
 """Persistence layer — SQLAlchemy 2.x ORM models and DB write functions."""
+import atexit
 import json
 import os
-import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import DateTime, Index, String, Text, create_engine, text
+from sqlalchemy import DateTime, Index, String, Text, create_engine, insert, text, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 UTC = timezone.utc
@@ -63,51 +65,155 @@ def _db_path() -> str:
     return str(default)
 
 
-def get_engine():
+class _Database:
+    """An open database file. Opening it once instead of for every step is what
+    keeps recording fast."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.engine = create_engine(f"sqlite:///{path}")
+        self.ready = False
+        self.file: tuple | None = None
+
+    def file_was_replaced(self) -> bool:
+        # Someone may delete the file while the program runs. An open connection
+        # would then keep writing to a file that nobody can see any more.
+        return self.file is not None and _file_id(self.path) != self.file
+
+
+_databases: dict[str, _Database] = {}
+_databases_lock = threading.RLock()
+_write_lock = threading.RLock()  # SQLite takes one writer at a time
+_from_parent_process: list = []
+
+
+def _file_id(path: str) -> tuple | None:
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
+
+
+def _database() -> _Database:
     path = _db_path()
-    return create_engine(f"sqlite:///{path}")
+    with _databases_lock:
+        database = _databases.get(path)
+        if database is not None and database.file_was_replaced():
+            database.engine.dispose()
+            database = None
+        if database is None:
+            database = _databases[path] = _Database(path)
+        return database
+
+
+def _after_fork() -> None:
+    """A forked process must not touch its parent's connections, not even to
+    close them. Keep them aside untouched and start fresh."""
+    global _databases, _databases_lock, _write_lock
+    _from_parent_process.append(_databases)
+    _databases = {}
+    _databases_lock = threading.RLock()
+    _write_lock = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
+
+
+@atexit.register
+def _close_all() -> None:
+    for database in list(_databases.values()):
+        database.engine.dispose()
+
+
+def get_engine():
+    return _database().engine
 
 
 def get_session() -> Session:
     return Session(get_engine())
 
 
-_initialized_paths: set[str] = set()
-
-
 def init_db() -> None:
-    # Idempotent, but creating tables + probing migrations on every run start
-    # is wasted work — do it once per DB path per process.
-    path = _db_path()
-    if path in _initialized_paths:
-        return
-    engine = get_engine()
-    Base.metadata.create_all(engine)
-    with engine.connect() as conn:
-        try:
-            conn.execute(text("ALTER TABLE runs ADD COLUMN agent_version TEXT"))
-            conn.commit()
-        except Exception:
-            pass  # column already exists (pre-0.1.5 DBs get it added once)
-    _initialized_paths.add(path)
+    """Create the tables if needed. Cheap to call again."""
+    _ready_database()
+
+
+def _ready_database() -> _Database:
+    database = _database()
+    if database.ready:
+        return database
+    with _write_lock:
+        if not database.ready:
+            try:
+                Base.metadata.create_all(database.engine)
+            except OperationalError:
+                # Another process created the tables at the same moment.
+                Base.metadata.create_all(database.engine)
+            with database.engine.connect() as conn:
+                try:
+                    conn.execute(text("ALTER TABLE runs ADD COLUMN agent_version TEXT"))
+                    conn.commit()
+                except OperationalError:
+                    pass  # column already exists (pre-0.1.5 DBs get it added once)
+            database.file = _file_id(database.path)
+            database.ready = True
+    return database
+
+
+def _write(statement) -> None:
+    with _write_lock, _ready_database().engine.begin() as conn:
+        conn.execute(statement)
 
 
 # ---------------------------------------------------------------------------
 # JSON safety
 # ---------------------------------------------------------------------------
 
+def _describe(value) -> str:
+    try:
+        return repr(value)
+    except Exception:
+        return f"<{type(value).__name__}: could not be shown>"
+
+
+def _simplify(value):
+    """Turn one value that JSON cannot hold into something it can."""
+    dump = getattr(value, "model_dump", None)  # replies from the AI clients
+    if callable(dump) and not isinstance(value, type):
+        try:
+            return dump(mode="json", exclude_none=True)
+        except Exception:
+            pass
+    return _describe(value)
+
+
 def _safe_json(obj) -> str | None:
     if obj is None:
         return None
     try:
         return json.dumps(obj)
-    except (TypeError, ValueError):
-        print(
-            f"glasspipe warning: value is not JSON-serializable; falling back to repr(). "
-            f"Type: {type(obj).__name__}",
-            file=sys.stderr,
-        )
-        return json.dumps(repr(obj))
+    except Exception:
+        pass
+    try:
+        # Keep the overall shape; only the unusual values become text.
+        return json.dumps(obj, default=_simplify)
+    except Exception:
+        return json.dumps(_describe(obj))
+
+
+def _metadata_json(metadata) -> str | None:
+    """Metadata is always stored as an object, because every page that reads it
+    looks things up by name. Anything else is kept under the key "value"."""
+    if metadata is None:
+        return None
+    if isinstance(metadata, dict):
+        text_form = _safe_json(metadata)
+        if text_form.startswith("{"):
+            return text_form
+        return json.dumps({"value": json.loads(text_form)})
+    return _safe_json({"value": metadata})
 
 
 # ---------------------------------------------------------------------------
@@ -115,27 +221,22 @@ def _safe_json(obj) -> str | None:
 # ---------------------------------------------------------------------------
 
 def write_run_start(run_id: str, name: str, agent_version: str | None = None) -> None:
-    init_db()
-    with get_session() as session:
-        session.add(Run(
-            id=run_id,
-            name=name,
-            agent_version=agent_version,
-            started_at=datetime.now(UTC),
-            status="running",
-        ))
-        session.commit()
+    _write(insert(Run).values(
+        id=run_id,
+        name=name,
+        agent_version=agent_version,
+        started_at=datetime.now(UTC),
+        status="running",
+    ))
 
 
-def write_run_end(run_id: str, status: str, error_message: str | None = None) -> None:
-    with get_session() as session:
-        run = session.get(Run, run_id)
-        if run is None:
-            return
-        run.ended_at = datetime.now(UTC)
-        run.status = status
-        run.error_message = error_message
-        session.commit()
+def write_run_end(run_id: str, status: str, error_message: str | None = None, metadata=None) -> None:
+    _write(update(Run).where(Run.id == run_id).values(
+        ended_at=datetime.now(UTC),
+        status=status,
+        error_message=error_message,
+        metadata_json=_metadata_json(metadata),
+    ))
 
 
 def write_span_start(
@@ -144,18 +245,18 @@ def write_span_start(
     parent_span_id: str | None,
     kind: str,
     name: str,
+    input=None,
 ) -> None:
-    with get_session() as session:
-        session.add(Span(
-            id=span_id,
-            run_id=run_id,
-            parent_span_id=parent_span_id,
-            kind=kind,
-            name=name,
-            started_at=datetime.now(UTC),
-            status="running",
-        ))
-        session.commit()
+    _write(insert(Span).values(
+        id=span_id,
+        run_id=run_id,
+        parent_span_id=parent_span_id,
+        kind=kind,
+        name=name,
+        started_at=datetime.now(UTC),
+        status="running",
+        input_json=_safe_json(input),
+    ))
 
 
 def write_span_end(
@@ -165,15 +266,16 @@ def write_span_end(
     output=None,
     metadata=None,
     error_message: str | None = None,
+    ended_at: datetime | None = None,
 ) -> None:
-    with get_session() as session:
-        span = session.get(Span, span_id)
-        if span is None:
-            return
-        span.ended_at = datetime.now(UTC)
-        span.status = status
-        span.error_message = error_message
-        span.input_json = _safe_json(input)
-        span.output_json = _safe_json(output)
-        span.metadata_json = _safe_json(metadata)
-        session.commit()
+    """Without an ``input``, one saved by write_span_start stays as it is."""
+    values = {
+        "ended_at": ended_at or datetime.now(UTC),
+        "status": status,
+        "error_message": error_message,
+        "output_json": _safe_json(output),
+        "metadata_json": _metadata_json(metadata),
+    }
+    if input is not None:
+        values["input_json"] = _safe_json(input)
+    _write(update(Span).where(Span.id == span_id).values(**values))
