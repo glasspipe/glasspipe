@@ -198,18 +198,18 @@ def step_notes(meta: dict) -> list[dict]:
     notes = []
     stop = meta.get("stop_reason")
     if stop in ("length", "max_tokens", "max_output_tokens", "model_context_window_exceeded"):
-        notes.append({"text": "The answer was cut off because it reached its length limit.", "warn": True})
+        notes.append({"text": "The answer was cut off because it reached its length limit.", "icon": "cut", "warn": True})
     elif stop in ("refusal", "content_filter"):
-        notes.append({"text": "The model declined to answer.", "warn": True})
+        notes.append({"text": "The model declined to answer.", "icon": "shield", "warn": True})
     if meta.get("stream_status") == "stopped_early":
-        notes.append({"text": "Your program stopped reading before the answer was finished.", "warn": True})
+        notes.append({"text": "Your program stopped reading before the answer was finished.", "icon": "stop", "warn": True})
     if retries := _count(meta.get("retries")):
-        notes.append({"text": f"It had to try again {'once' if retries == 1 else f'{retries} times'}.", "warn": True})
+        notes.append({"text": f"It had to try again {'once' if retries == 1 else f'{retries} times'}.", "icon": "retry", "warn": True})
     if cached := _count(meta.get("cached_tokens")):
-        notes.append({"text": f"{cached:,} of the tokens it read came from the cache, which is cheaper."})
+        notes.append({"text": f"{cached:,} of the tokens it read came from the cache, which is cheaper.", "icon": "bolt"})
     first = meta.get("time_to_first_token_ms")
     if isinstance(first, (int, float)) and not isinstance(first, bool):
-        notes.append({"text": f"The first words arrived after {format_duration(first)}."})
+        notes.append({"text": f"The first words arrived after {format_duration(first)}.", "icon": "clock"})
     return notes
 
 

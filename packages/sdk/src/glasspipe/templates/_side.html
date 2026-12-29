@@ -1,14 +1,15 @@
+{% from "_macros.html" import glyph %}
 {% set f = filters or {} %}
 {% set on_list = filters is defined %}
 <nav id="nav" aria-label="Runs"{% if refresh_sidebar %} hx-swap-oob="true"{% endif %}>
-  {% for value, label in [('', 'All runs'), ('error', 'Failed'), ('running', 'Running')] %}
+  {% for value, label, sign in [('', 'All runs', 'list'), ('error', 'Failed', 'alert'), ('running', 'Running', 'pulse')] %}
   {% set n = side[value or 'all'] %}
-  <a href="{{ url_for('index', status=value or none) }}"{% if on_list and not f.agent and (f.status or '') == value %} aria-current="page"{% endif %}><span>{{ label }}</span>{% if n %}<b{% if value == 'error' %} class="bad"{% endif %}>{{ '{:,}'.format(n) }}</b>{% endif %}</a>
+  <a href="{{ url_for('index', status=value or none) }}"{% if on_list and not f.agent and (f.status or '') == value %} aria-current="page"><i></i{% endif %}>{{ glyph(sign) }}<span>{{ label }}</span>{% if n %}<b{% if value == 'error' %} class="bad"{% endif %}>{{ '{:,}'.format(n) }}</b>{% endif %}</a>
   {% endfor %}
   {% if side.agents %}
   <h2>Your agents</h2>
   {% for agent in side.agents %}
-  <a href="{{ url_for('index', agent=agent.name) }}" title="{{ agent.name }}"{% if (on_list and f.agent == agent.name) or (run is defined and run.name == agent.name) %} aria-current="page"{% endif %}><span>{{ agent.name }}</span><b>{{ '{:,}'.format(agent.runs) }}</b></a>
+  <a href="{{ url_for('index', agent=agent.name) }}" title="{{ agent.name }}"{% if (on_list and f.agent == agent.name) or (run is defined and run.name == agent.name) %} aria-current="page"><i></i{% endif %}>{{ glyph('agent') }}<span>{{ agent.name }}</span><b>{{ '{:,}'.format(agent.runs) }}</b></a>
   {% endfor %}
   {% endif %}
 </nav>

@@ -85,7 +85,8 @@ glasspipe/                          ← repo root, ~/Desktop/Projects/glasspipe
     │       ├── _dashboard_data.py  ← its data: run list, search, timelines, costs, comparing
     │       ├── _demo.py            ← `glasspipe demo` sample-trace seeder
     │       ├── templates/          ← dashboard Jinja templates (_ = part of a page)
-    │       ├── static/             ← style.css, dashboard.js, logos, vendored htmx.min.js
+    │       ├── static/             ← style.css, dashboard.js, pages.js (moving between pages),
+    │       │                         logos, vendored htmx.min.js
     │       └── instruments/        ← auto-patch openai, anthropic
     ├── api/                        ← hosted Flask share service, port 5051 locally
     │   ├── app.py                  ← share/view/delete endpoints, pinned demo traces
@@ -289,6 +290,10 @@ Fonts:
   width, soft corners, and plain sentences instead of rows of numbers ("Did 8
   steps in 0.69s for 0.79¢"). There, orange only means "look here". Icons show
   the kind of step; bars are all one colour.
+- Dashboard motion: pressing something always answers with a short glide (about
+  0.3s) to where it is going, never a jump, and it can be interrupted. Controls
+  are our own (search, menus, ticks, "are you sure?"), never the browser's
+  defaults. All icons are in templates/_icons.html, used with `glyph('name')`.
 - On the website: flat colour and square corners. No gradients, glows or `[ BRACKET ]` labels.
 - Technical, not plain (asked for 2026-12-29). The main idea: circuit wires run
   out of the logo and carry a signal down towards the sample dashboard.
