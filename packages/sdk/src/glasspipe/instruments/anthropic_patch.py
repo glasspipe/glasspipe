@@ -1,103 +1,92 @@
-"""Monkey-patch for anthropic.resources.messages.Messages.create (sync only)."""
-import time
-
-from glasspipe.trace import _current_run_id, _current_span_id, _new_id, _safe_write
-from glasspipe import pricing, storage
+"""Records calls made with the Anthropic client: Messages, including beta."""
+from glasspipe import pricing
+from glasspipe.instruments._llm import (
+    Reply, count, get, install, items, record_async, record_sync, tool_call, uninstall, words,
+)
 
 # The dashboard still imports these two names. Prices live in glasspipe.pricing.
 _PRICING = {model: (price.input, price.output) for model, price in pricing.ANTHROPIC.items()}
 _normalize_model = pricing.normalize_model
 
-_original = None
+
+class MessagesReader:
+    """client.messages and client.beta.messages"""
+
+    span_name = "anthropic.messages"
+
+    def prompt(self, kwargs):
+        # Anthropic takes the system prompt separately. Put it first, where
+        # OpenAI has it, so that every recorded prompt reads the same way.
+        messages, system = kwargs.get("messages"), kwargs.get("system")
+        if isinstance(system, (str, list)) and system and isinstance(messages, (list, tuple)):
+            return [{"role": "system", "content": system}, *messages]
+        return messages
+
+    def read(self, response) -> Reply:
+        reply = Reply(model=words(response, "model"), stop_reason=words(response, "stop_reason"))
+        self.add_blocks(reply, items(response, "content"))
+        self.add_usage(reply, get(response, "usage"))
+        return reply
+
+    @staticmethod
+    def add_blocks(reply: Reply, blocks) -> None:
+        texts, thoughts = [], []
+        for block in blocks:
+            kind = words(block, "type")
+            if kind in ("tool_use", "server_tool_use", "mcp_tool_use"):
+                reply.tool_calls.append(tool_call(
+                    words(block, "name"), get(block, "input"), words(block, "id"),
+                    by_provider=kind != "tool_use",
+                ))
+            elif kind == "thinking":
+                thoughts.append(words(block, "thinking"))
+            elif kind in ("text", None):
+                texts.append(words(block, "text"))
+        reply.text = "".join(filter(None, texts)) or None
+        reply.thinking = "\n\n".join(filter(None, thoughts)) or None
+
+    @staticmethod
+    def add_usage(reply: Reply, usage) -> None:
+        fresh = count(usage, "input_tokens")
+        reply.cached_tokens = count(usage, "cache_read_input_tokens")
+        reply.cache_write_tokens = count(usage, "cache_creation_input_tokens")
+        reply.cache_write_long_tokens = count(usage, "cache_creation", "ephemeral_1h_input_tokens")
+        if fresh is not None:
+            # Anthropic counts cached input separately; "input" here is all of it.
+            reply.input_tokens = fresh + (reply.cached_tokens or 0) + (reply.cache_write_tokens or 0)
+        reply.output_tokens = count(usage, "output_tokens")
+        reply.reasoning_tokens = count(usage, "output_tokens_details", "thinking_tokens")
+        reply.web_searches = count(usage, "server_tool_use", "web_search_requests")
+        reply.us_only = words(usage, "inference_geo") == "us"
+        if words(usage, "speed") == "fast":
+            reply.service_tier = "fast"
+        elif words(usage, "service_tier") == "priority":
+            # Capacity bought in advance at a private price. Not OpenAI's
+            # "priority", which is their name for the fast service.
+            reply.service_tier = "prepaid"
 
 
-def _make_wrapper(original):
-    def wrapper(self, *args, **kwargs):
-        if _current_run_id.get() is None:
-            return original(self, *args, **kwargs)
+_MESSAGES = "anthropic.resources.messages"
+_BETA = "anthropic.resources.beta.messages"
 
-        span_id = _new_id()
-        run_id = _current_run_id.get()
-        parent_span_id = _current_span_id.get()
-        messages = kwargs.get("messages") or (args[0] if args else None)
-        model = kwargs.get("model") or (args[1] if len(args) > 1 else "unknown")
+_PLAN = [
+    (module, class_name, method, wrap, MessagesReader())
+    for module in (_MESSAGES, _BETA)
+    for class_name, wrap in (("Messages", record_sync), ("AsyncMessages", record_async))
+    for method in ("create", "parse")
+]
 
-        _safe_write(
-            storage.write_span_start,
-            span_id, run_id, parent_span_id, "llm", "anthropic.messages",
-        )
-        token = _current_span_id.set(span_id)
-        t0 = time.monotonic()
-        status = "ok"
-        error_message = None
-        response = None
-        try:
-            response = original(self, *args, **kwargs)
-            return response
-        except Exception as exc:
-            status = "error"
-            error_message = str(exc)
-            raise
-        finally:
-            latency_ms = round((time.monotonic() - t0) * 1000, 2)
-            _current_span_id.reset(token)
-
-            input_tokens = 0
-            output_tokens = 0
-            output_text = None
-            is_stream = kwargs.get("stream", False)
-            if response is not None:
-                try:
-                    usage = response.usage
-                    input_tokens = usage.input_tokens
-                    output_tokens = usage.output_tokens
-                    model = response.model or model
-                    output_text = response.content[0].text
-                except Exception:
-                    pass
-
-            meta = {
-                "model": model,
-                "prompt_tokens": input_tokens,
-                "completion_tokens": output_tokens,
-                "latency_ms": latency_ms,
-                "cost_usd": pricing.cost_usd(model, input_tokens, output_tokens),
-            }
-            if is_stream:
-                meta["stream"] = True
-
-            _safe_write(
-                storage.write_span_end,
-                span_id,
-                status,
-                messages,
-                {"text": output_text},
-                meta,
-                error_message,
-            )
-
-    return wrapper
+_original: list[tuple] | None = None  # what patch() replaced
 
 
 def patch() -> None:
     global _original
-    if _original is not None:
-        return
-    try:
-        import anthropic.resources.messages as _mod
-        _original = _mod.Messages.create
-        _mod.Messages.create = _make_wrapper(_original)
-    except ImportError:
-        pass
+    if _original is None:
+        _original = install(_PLAN) or None
 
 
 def unpatch() -> None:
     global _original
-    if _original is None:
-        return
-    try:
-        import anthropic.resources.messages as _mod
-        _mod.Messages.create = _original
+    if _original is not None:
+        uninstall(_original)
         _original = None
-    except ImportError:
-        pass

@@ -1,0 +1,275 @@
+"""Records calls to AI clients. Shared by the OpenAI and Anthropic patches.
+
+Each provider supplies a "reader" that turns its own reply format into a Reply.
+Everything here follows one rule: if recording goes wrong, the user's call
+carries on exactly as if GlassPipe were not there.
+"""
+import functools
+import importlib
+import json
+import sys
+import time
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Any
+
+from glasspipe import pricing, storage
+from glasspipe.trace import _current_run_id, _current_span_id, _new_id, _outcome, _safe_write
+
+# Set while a client call is being recorded. Some client methods call others,
+# and the same request must not be recorded (and paid for) twice.
+_current_call: ContextVar[Any] = ContextVar("glasspipe_llm_call", default=None)
+
+_RAW_HEADER = "x-stainless-raw-response"
+
+
+@dataclass
+class Reply:
+    """What a model answered, in the same form for every provider.
+
+    None means the provider did not say.
+    """
+
+    model: str | None = None
+    text: str | None = None
+    tool_calls: list[dict] = field(default_factory=list)
+    thinking: str | None = None
+    refusal: str | None = None
+    stop_reason: str | None = None
+    input_tokens: int | None = None        # the whole prompt, cached parts included
+    output_tokens: int | None = None
+    cached_tokens: int | None = None       # part of the prompt read from the cache
+    cache_write_tokens: int | None = None  # part of the prompt saved to the cache
+    cache_write_long_tokens: int | None = None
+    reasoning_tokens: int | None = None
+    service_tier: str | None = None
+    us_only: bool = False
+    web_searches: int | None = None
+    error: str | None = None               # the reply itself reports a failure
+
+    def output(self) -> dict:
+        out: dict[str, Any] = {"text": self.text}
+        for key in ("tool_calls", "thinking", "refusal"):
+            if getattr(self, key):
+                out[key] = getattr(self, key)
+        return out
+
+    def cost(self) -> float | None:
+        return pricing.cost_usd(
+            self.model,
+            self.input_tokens,
+            self.output_tokens,
+            cached_tokens=self.cached_tokens,
+            cache_write_tokens=self.cache_write_tokens,
+            cache_write_long_tokens=self.cache_write_long_tokens,
+            service_tier=self.service_tier,
+            us_only=self.us_only,
+            web_searches=self.web_searches,
+        )
+
+
+# --- small helpers for the readers -----------------------------------------
+
+def get(obj, *path):
+    """Follow a path through objects or dicts; None if any part is missing."""
+    for key in path:
+        if obj is None:
+            return None
+        obj = obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+    return obj
+
+
+def count(obj, *path) -> int | None:
+    value = get(obj, *path)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def words(obj, *path) -> str | None:
+    value = get(obj, *path)
+    return value if isinstance(value, str) else None
+
+
+def items(obj, *path) -> list:
+    value = get(obj, *path)
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def tool_call(name, arguments, call_id=None, by_provider: bool = False) -> dict:
+    """One tool request. Arguments arrive as JSON text or as an object."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            pass  # cut off or plain text: keep what we have
+    call = {"id": call_id, "name": name, "arguments": arguments}
+    if by_provider:
+        call["run_by_provider"] = True
+    return call
+
+
+# --- one recorded call -----------------------------------------------------
+
+class Call:
+    def __init__(self, reader, kwargs: dict) -> None:
+        self.reader = reader
+        self.kwargs = kwargs
+        self.is_stream = bool(kwargs.get("stream"))
+        self.span_id = _new_id()
+        self.run_id = _current_run_id.get()
+        self.parent_span_id = _current_span_id.get()
+        # Saved now, because the program may change the list before the reply ends.
+        _safe_write(
+            storage.write_span_start,
+            self.span_id, self.run_id, self.parent_span_id, "llm", reader.span_name,
+            reader.prompt(kwargs),
+        )
+        self.started = time.monotonic()
+
+    def enter(self) -> None:
+        self._outer_call = _current_call.get()
+        _current_call.set(self)
+        _current_span_id.set(self.span_id)
+
+    def leave(self) -> None:
+        _current_call.set(self._outer_call)
+        _current_span_id.set(self.parent_span_id)
+
+    def returned(self, response) -> None:
+        reply = Reply()  # saved empty if the real one cannot be read
+        try:
+            response = _open_raw_response(self.kwargs, response)
+            if response is not None and not self.is_stream:
+                reply = self.reader.read(response)
+        finally:
+            self.save(reply)
+
+    def failed(self, exc: BaseException) -> None:
+        self.save(Reply(), *_outcome(exc))
+
+    def save(self, reply: Reply, status: str = "ok", error_message: str | None = None) -> None:
+        asked_for = self.kwargs.get("model")
+        reply.model = reply.model or (asked_for if isinstance(asked_for, str) else "unknown")
+        if status == "ok" and reply.error:
+            status, error_message = "error", reply.error
+        metadata: dict[str, Any] = {
+            "model": reply.model,
+            "prompt_tokens": reply.input_tokens,
+            "completion_tokens": reply.output_tokens,
+            "latency_ms": round((time.monotonic() - self.started) * 1000, 2),
+            "cost_usd": reply.cost(),
+        }
+        if self.is_stream:
+            metadata["stream"] = True
+        for key in ("cached_tokens", "cache_write_tokens"):
+            if getattr(reply, key):
+                metadata[key] = getattr(reply, key)
+        if reply.service_tier not in (None, "default", "standard", "auto"):
+            metadata["service_tier"] = reply.service_tier
+        _safe_write(
+            storage.write_span_end,
+            self.span_id, status, None, reply.output(), metadata, error_message,
+        )
+
+
+def _open_raw_response(kwargs: dict, response):
+    """client.x.with_raw_response gives a wrapper around the reply. Look inside.
+
+    Returns None if the reply has not been downloaded yet
+    (with_streaming_response): reading it here would take it from the user.
+    """
+    headers = kwargs.get("extra_headers")
+    kind = None
+    if isinstance(headers, dict):
+        kind = next((v for k, v in headers.items() if str(k).lower() == _RAW_HEADER), None)
+    if kind is None:
+        return response
+    if kind == "stream" or not callable(getattr(response, "parse", None)):
+        return None
+    parsed = response.parse()  # the client remembers this, so the user gets the same object
+    if hasattr(parsed, "__await__"):
+        parsed.close()
+        return None
+    return parsed
+
+
+def _quietly(fn, *args):
+    """Run one of our own functions. If it fails, warn and carry on."""
+    try:
+        return fn(*args)
+    except Exception as exc:
+        print(f"glasspipe warning: could not record an AI call ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return None
+
+
+def _start(reader, args, kwargs) -> Call | None:
+    if _current_run_id.get() is None or _current_call.get() is not None:
+        return None
+    if args:  # the clients take names only; this is for look-alikes
+        kwargs = {**dict(zip(("messages", "model"), args)), **kwargs}
+    return _quietly(Call, reader, kwargs)
+
+
+def record_sync(original, reader):
+    @functools.wraps(original, updated=())
+    def wrapper(self, *args, **kwargs):
+        call = _start(reader, args, kwargs)
+        if call is None:
+            return original(self, *args, **kwargs)
+        call.enter()
+        try:
+            response = original(self, *args, **kwargs)
+        except BaseException as exc:
+            call.leave()
+            _quietly(call.failed, exc)
+            raise
+        call.leave()
+        _quietly(call.returned, response)
+        return response
+
+    return wrapper
+
+
+def record_async(original, reader):
+    @functools.wraps(original, updated=())
+    async def wrapper(self, *args, **kwargs):
+        call = _start(reader, args, kwargs)
+        if call is None:
+            return await original(self, *args, **kwargs)
+        call.enter()
+        try:
+            response = await original(self, *args, **kwargs)
+        except BaseException as exc:
+            call.leave()
+            _quietly(call.failed, exc)
+            raise
+        call.leave()
+        _quietly(call.returned, response)
+        return response
+
+    return wrapper
+
+
+# --- switching recording on and off ----------------------------------------
+
+def install(plan) -> list[tuple]:
+    """Replace client methods. ``plan`` lists (module, class, method, wrap, reader);
+    whatever this version of the client does not have is skipped. Returns what is
+    needed to undo it."""
+    replaced = []
+    for module_name, class_name, method, wrap, reader in plan:
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        owner = getattr(module, class_name, None)
+        original = getattr(owner, method, None)
+        if original is None:
+            continue
+        setattr(owner, method, wrap(original, reader))
+        replaced.append((owner, method, original))
+    return replaced
+
+
+def uninstall(replaced: list[tuple]) -> None:
+    for owner, method, original in reversed(replaced):
+        setattr(owner, method, original)
