@@ -112,7 +112,6 @@ def _store_raw(payload):
     import app as service
     from models import SharedTrace
 
-    service._init_db()
     trace_id = service._short_id()
     now = datetime(2026, 1, 1)
     with service._get_session() as session:
