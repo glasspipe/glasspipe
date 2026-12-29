@@ -60,7 +60,7 @@ def dashboard(db):  # db: a temporary database, never the user's own
     ("support_agent", "Stopped at fetch_account", "support"),
 ])
 def test_website_sample_matches_the_real_dashboard(dashboard, name, tag, screen):
-    row = next(r for r in dashboard.get("/").get_data(as_text=True).split('<li class="run">')[1:]
+    row = next(r for r in dashboard.get("/").get_data(as_text=True).split('<li class="run"')[1:]
                if f">{name}</a>" in r and tag in r)
     real = dashboard.get(re.search(r'href="(/run/[^"]+)"', row).group(1)).get_data(as_text=True)
     page = PAGE.read_text().split(f'id="screen-{screen}"')[1].split('<div class="screen')[0]
@@ -86,3 +86,13 @@ def test_website_sample_matches_the_real_dashboard(dashboard, name, tag, screen)
     cost = real.split('id="view-cost"')[1].split("</table>")[0]
     for cell in re.findall(r"<td[^>]*>(.*?)</td>", page, re.S):
         assert _words(cell).strip() in _words(cost), cell
+
+
+def test_website_uses_the_dashboard_icons():
+    page = PAGE.read_text()
+    drawings = PAGE.parents[1] / "sdk/src/glasspipe/templates/_icons.html"
+    real = dict(re.findall(r"'([\w-]+)': '(.*?)',\n", drawings.read_text()))
+    shown = re.findall(r'<symbol id="i-([\w-]+)"[^>]*>(.*?)</symbol>', page)
+    assert shown
+    for name, drawing in shown:
+        assert drawing == real[name], name

@@ -38,6 +38,11 @@ const screens = all('.screen');
 let screen = $('screen-research');
 
 function placeMarkers() {
+  const place = $('side').querySelector('[aria-current]');
+  const pill = $('side').querySelector('.side-on');
+  pill.style.width = `${place.offsetWidth}px`;
+  pill.style.height = `${place.offsetHeight}px`;
+  pill.style.transform = `translate(${place.offsetLeft}px, ${place.offsetTop}px)`;
   for (const page of screens) {
     const step = page.querySelector('.row:not([hidden]) .step[aria-pressed=true]');
     if (!step) continue;
@@ -61,15 +66,58 @@ function showScreen(next) {
 }
 
 const LISTS = { all: 'Runs', failed: 'Failed runs', running: 'Running now' };
+let listed = 'all';
+const versionButton = $('versions').querySelector('button');
+const version = () => $('versions').querySelector(':checked').value;
+
+function filterRuns() {
+  const words = $('find').value.trim().toLowerCase();
+  const items = all('.runs li');
+  for (const item of items) {
+    const { agent, steps, failed } = item.dataset;
+    const inList = listed === 'all' || listed === agent || (listed === 'failed' && failed !== undefined);
+    const found = `${agent} ${steps} ${failed === undefined ? '' : item.querySelector('p').textContent}`.toLowerCase().includes(words);
+    item.hidden = !(inList && found && (!version() || version() === item.dataset.version));
+  }
+  const none = items.every((item) => item.hidden);
+  $('list-alert').hidden = listed !== 'all' || Boolean(words || version());
+  $('list-runs').hidden = none;
+  $('list-empty').hidden = !none;
+  const idle = listed === 'running' && !words && !version();
+  $('list-empty').querySelector('h4').textContent = idle ? 'Nothing is running' : 'No runs match';
+  $('list-empty').querySelector('use').setAttribute('href', idle ? '#i-pulse' : '#i-search');
+  versionButton.querySelector('span').textContent = version() || 'Any version';
+}
+function openVersions(open) {
+  versionButton.setAttribute('aria-expanded', open);
+  $('versions-list').hidden = !open;
+}
+$('find').addEventListener('input', filterRuns);
+$('find-clear').addEventListener('click', () => { $('find').value = ''; filterRuns(); $('find').focus(); });
+versionButton.addEventListener('click', () => {
+  openVersions($('versions-list').hidden);
+  if (!$('versions-list').hidden) $('versions').querySelector(':checked').focus();
+});
+$('versions-list').addEventListener('change', filterRuns);
+$('versions-list').addEventListener('click', ({ detail }) => { if (detail) openVersions(false); }); // a mouse, not the arrow keys
+$('versions').addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' && event.key !== 'Enter') return;
+  if ($('versions-list').hidden) return;
+  event.preventDefault();
+  openVersions(false);
+  versionButton.focus();
+});
+$('versions').addEventListener('focusout', ({ relatedTarget }) => {
+  if (relatedTarget && !$('versions').contains(relatedTarget)) openVersions(false);
+});
+document.addEventListener('click', ({ target }) => { if (!$('versions').contains(target)) openVersions(false); });
+
 function showList(name) {
+  listed = name;
   $('list-name').textContent = LISTS[name] ?? name;
-  $('list-alert').hidden = name !== 'all';
-  const shown = all('.runs li').filter((item) => {
-    item.hidden = name !== 'all' && name !== item.dataset.agent && !(name === 'failed' && 'failed' in item.dataset);
-    return !item.hidden;
-  });
-  $('list-runs').hidden = !shown.length;
-  $('list-empty').hidden = shown.length > 0;
+  $('find').value = '';
+  $('versions').querySelector('input').checked = true;
+  filterRuns();
   markSide(name);
   showScreen($('screen-list'));
 }
@@ -78,6 +126,7 @@ function markSide(name) {
     if (button.dataset.list === name) button.setAttribute('aria-current', 'true');
     else button.removeAttribute('aria-current');
   }
+  placeMarkers();
 }
 
 function pickStep(step) {
@@ -119,12 +168,16 @@ function fold(button) {
 
 // Draws the bars again, in the order the steps happened
 let replayTimer = 0;
+function labelReplay(button, word, sign) {
+  button.querySelector('span').textContent = word;
+  button.querySelector('use').setAttribute('href', `#i-${sign}`);
+}
 function stopReplay() {
   clearTimeout(replayTimer);
   for (const page of screens) {
     page.classList.remove('playing');
     const button = page.querySelector('.replay');
-    if (button) button.textContent = 'Replay';
+    if (button) labelReplay(button, 'Replay', 'play');
   }
 }
 function replay(button) {
@@ -134,7 +187,7 @@ function replay(button) {
   if (playing) return;
   openTab(page.querySelector('[role=tab]'));
   page.classList.add('playing');
-  button.textContent = 'Stop';
+  labelReplay(button, 'Stop', 'stop');
   replayTimer = setTimeout(stopReplay, 2300);
 }
 
@@ -142,7 +195,7 @@ $('sample').addEventListener('click', ({ target }) => {
   const button = target.closest('button');
   if (!button) return;
   if (!button.matches('.replay')) stopReplay();
-  const focusLost = button.closest('.screen') && (button.dataset.list || button.dataset.open);
+  const focusLost = screen.contains(button) && (button.dataset.list || button.dataset.open);
   if (button.dataset.list) showList(button.dataset.list);
   if (button.dataset.open) {
     showScreen($(`screen-${button.dataset.open}`));
