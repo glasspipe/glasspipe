@@ -49,7 +49,7 @@ Optional variables:
 
 Set `GLASSPIPE_PINNED_TRACES=7sq3QX,TyvF6u` so the demo traces linked from the
 landing page and README never expire (shared 2026-07-07; without pinning they
-die every TTL window and the marketing site links 404).
+expire after 30 days and the links on the website stop working).
 
 Redeploy after adding or changing environment variables.
 
@@ -60,7 +60,7 @@ The single Vercel project serves:
 - `GET /` and marketing assets from `packages/web`
 - `GET /health` from Flask
 - `POST /v1/share` from Flask
-- `GET /v1/trace/<id>` from Flask
+- `GET /v1/trace/<id>` and `DELETE /v1/trace/<id>` from Flask
 - `GET /t/<id>` and `GET /t/<id>/embed` from Flask
 - `GET /static/*` for the trace viewer's assets
 
@@ -81,3 +81,8 @@ curl -i -X POST https://glasspipe.dev/v1/share \
 
 The share request should return `201` with a `url`. Open that URL and confirm
 the public trace viewer loads.
+
+`/health` reads the shared links table, so `"status": "ok"` means links work. If it
+returns 503, the database can't be reached and links show a "temporarily down"
+page: check that the Supabase project is running (free projects pause when unused)
+and that `DATABASE_URL` is right, then look at the function logs in Vercel.

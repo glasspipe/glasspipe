@@ -19,75 +19,84 @@ Built by Jonathan as a session-based portfolio project (started April 27, 2026).
 
 ---
 
-## Current state (updated 2026-07-07)
+## Current state (updated 2026-12-29)
 
-- **Version:** 0.2.0 in repo (0.1.9 is the latest published to PyPI — release pending)
-- **Test suite:** 64/64 green (includes Flask test-client dashboard tests)
-- **What works:** full stack live — SDK, local dashboard (HTMX partial rendering,
-  version filter chips, run compare, anomaly watch, live cost ticker, trace
-  replay), share flow with delete tokens, public viewer with view counts,
-  landing page, PyPI package, `glasspipe demo` seeder, CI test workflow
-- **Live demo traces:** glasspipe.dev/t/7sq3QX and glasspipe.dev/t/TyvF6u
-  (re-shared 2026-07-07; set GLASSPIPE_PINNED_TRACES=7sq3QX,TyvF6u on the API
-  deployment or they expire after 30 days and the landing page 404s again)
-- **Hosting (verified 2026-07-07):** ONE Vercel project — `glasspipe.vercel.app`
-  / glasspipe.dev — serves BOTH the landing page (packages/web) and the Flask
-  share API (as a serverless function via api/index.py), with Postgres on
-  Supabase. The Vercel project IS git-connected to origin/main, so pushes to
-  main deploy production. The config lives in the repo: vercel.json (functions
-  + rewrites), api/index.py, root requirements.txt — these arrived on
-  origin/main via commits 87340ba..f5e38ca (made outside this machine; local
-  main had diverged until merged 2026-07-07). Env vars (DATABASE_URL,
-  GLASSPIPE_BASE_URL, GLASSPIPE_PINNED_TRACES) are set in the Vercel
-  dashboard; redeploy after changing them. See docs/DEPLOYMENT.md.
-- **Machine note:** this repo lives in iCloud-synced ~/Desktop, and iCloud
-  re-applies the macOS `hidden` flag to new .pth files, which Python 3.13+
-  skips — that used to break `pip install -e` silently. FIXED 2026-07-07: the
-  real venv is `.venv.nosync/` (iCloud ignores *.nosync) with `.venv` as a
-  symlink to it, holding a normal editable install. If the venv is ever
-  rebuilt, recreate it as `.venv.nosync` + symlink.
-- **Next session:** demo video + launch prep
+- **Version:** 0.2.0, published to PyPI on 2026-07-07.
+- **In progress:** the 2026 refresh, on local branch `feat/refresh-2026`. It is
+  not pushed, because pushing `main` deploys the live site.
+- **What works:** SDK, local dashboard (search, status and version filters,
+  comparing two runs, warnings and cost that update while a run is going, replay),
+  sharing with a redacted preview and delete tokens, public
+  trace pages with view counts, website, `glasspipe demo`, CI tests.
+- **Tests:** the SDK's are in `packages/sdk/tests`. The share API's, which also
+  check the website, are in `packages/api/tests`. CI runs both.
+- **Live demo traces:** glasspipe.dev/t/7sq3QX and glasspipe.dev/t/TyvF6u, linked
+  from the website and README. They only outlive 30 days while
+  GLASSPIPE_PINNED_TRACES=7sq3QX,TyvF6u is set on the deployment.
+  On 2026-12-29 both returned 500, as did every route that reads the database,
+  while `/health` worked. See "Verification" in docs/DEPLOYMENT.md.
+- **Hosting:** ONE Vercel project (glasspipe.dev) serves both the website
+  (packages/web) and the Flask share API (as a function, via api/index.py), with
+  Postgres on Supabase. It is connected to GitHub, so pushes to main deploy
+  production. The config is in the repo: vercel.json, api/index.py and the root
+  requirements.txt. Environment variables are set in the Vercel dashboard;
+  redeploy after changing them. See docs/DEPLOYMENT.md.
+- **Machine note:** this repo lives in iCloud-synced ~/Desktop, and iCloud hides
+  new .pth files, which Python 3.13+ then skips, silently breaking
+  `pip install -e`. So the real virtualenv is `.venv.nosync/` (iCloud ignores
+  *.nosync) and `.venv` is a symlink to it. A virtualenv stores its full path, so
+  rebuild it if the project folder moves (see "How to run things").
+- **After the refresh:** demo video + launch prep
 
 ---
 
 ## Repository layout
 
 ```
-glasspipe/                          ← repo root, ~/Desktop/glasspipe
+glasspipe/                          ← repo root, ~/Desktop/Projects/glasspipe
 ├── AGENTS.md                       ← this file (CLAUDE.md is its Claude Code twin — keep in sync)
-├── .github/workflows/              ← tests.yml (pytest matrix) + publish.yml (PyPI)
+├── .github/workflows/              ← tests.yml (SDK + API tests) + publish.yml (PyPI)
 ├── .gitignore
 ├── LICENSE                         ← MIT, 2026 Jonathan
-├── README.md                       ← keep in sync with packages/sdk/README.md (PyPI copy)
-├── vercel.json                     ← landing page deploy (rewrites NOT committed — see docs/DEPLOYMENT.md)
-├── .venv/                          ← shared virtualenv (never commit)
+├── README.md                       ← keep in sync with packages/sdk/README.md (PyPI copy,
+│                                     which uses full links on purpose)
+├── vercel.json                     ← deploys the website, sends API paths to api/index.py
+├── api/index.py                    ← Vercel entry point, imports packages/api/app.py
+├── requirements.txt                ← what Vercel installs, same as packages/api's
+├── .venv                           ← symlink to .venv.nosync/ (never commit)
 ├── docs/
-│   ├── DEPLOYMENT.md               ← Vercel + share-API deployment runbook
+│   ├── DEPLOYMENT.md               ← Vercel + Supabase deployment runbook
 │   └── dashboard.png               ← README screenshot
 ├── examples/                       ← hello, research, support, competitive intel,
 │                                     live before/after pair (needs OPENAI_API_KEY)
 └── packages/
-    ├── sdk/                        ← the pip-installable library (version 0.2.0)
+    ├── sdk/                        ← the pip-installable library
     │   ├── pyproject.toml          ← hatchling backend
-    │   ├── tests/                  ← 64 tests incl. Flask test-client dashboard suite
+    │   ├── tests/
     │   └── src/glasspipe/
     │       ├── __init__.py         ← exports: trace, span, redact, detect
     │       ├── trace.py            ← @trace decorator + span() context manager
     │       ├── storage.py          ← SQLAlchemy models + DB write functions
-    │       ├── redact.py           ← secret detection + redaction (implemented)
-    │       ├── share.py            ← share_run/upload_run → glasspipe.dev/v1/share
-    │       ├── cli.py              ← click CLI: dashboard (--port), demo
+    │       ├── redact.py           ← finds and hides secrets
+    │       ├── share.py            ← prepare_share/share_run → glasspipe.dev/v1/share
+    │       ├── cli.py              ← click CLI: dashboard (--port, --no-browser), demo
     │       ├── _dashboard.py       ← THE local dashboard Flask app: pages (port 3000)
     │       ├── _dashboard_data.py  ← its data: run list, search, timelines, costs, comparing
     │       ├── _demo.py            ← `glasspipe demo` sample-trace seeder
     │       ├── templates/          ← dashboard Jinja templates (_ = part of a page)
-    │       ├── static/             ← style.css, dashboard.js, vendored htmx.min.js
+    │       ├── static/             ← style.css, dashboard.js, logos, vendored htmx.min.js
     │       └── instruments/        ← auto-patch openai, anthropic
-    ├── api/                        ← hosted Flask share service, port 5051
+    ├── api/                        ← hosted Flask share service, port 5051 locally
     │   ├── app.py                  ← share/view/delete endpoints, pinned demo traces
+    │   ├── database.py             ← connecting, giving up in time, creating the table
+    │   ├── models.py               ← the shared_traces table
+    │   ├── payload.py              ← checks and cleans uploads
+    │   ├── templates/, static/     ← public trace pages
+    │   ├── tests/
     │   └── requirements.txt
-    └── web/                        ← static landing page (deployed to Vercel)
+    └── web/                        ← static website (deployed to Vercel)
         ├── index.html, style.css, site.js
+        ├── serve.py                ← local preview on port 8000
         ├── brand/                  ← vector logos + browser icon
         ├── demo_trace.json         ← payload for the deployment smoke test
         └── landing-mockup.html     ← old design reference, DO NOT modify
@@ -107,8 +116,8 @@ Note: there is no packages/dashboard — the dashboard ships inside the SDK
 | Local DB | SQLite via SQLAlchemy 2.x | `~/.glasspipe/traces.db` |
 | DB path override | `GLASSPIPE_DB_PATH` env var | full file path |
 | Dashboard | Flask + HTMX (vendored) | NOT React; ships in SDK, port 3000 |
-| Hosted API | Flask + Postgres | any gunicorn host; see docs/DEPLOYMENT.md |
-| Deploy | Vercel (web) + gunicorn host (API) | landing at glasspipe.dev |
+| Hosted API | Flask + Postgres (Supabase) | see docs/DEPLOYMENT.md |
+| Deploy | Vercel, one project for website and API | glasspipe.dev |
 | Distribution | PyPI | package name: `glasspipe` |
 | IDs | nanoid (12 chars) | not UUID |
 
@@ -151,8 +160,8 @@ runs
 
 spans
   id              TEXT PK    -- nanoid 12 chars
-  run_id          TEXT FK    -- references runs.id, indexed
-  parent_span_id  TEXT       -- nullable, self-referencing FK
+  run_id          TEXT       -- the runs.id it belongs to, indexed
+  parent_span_id  TEXT       -- nullable, the spans.id it ran inside
   kind            TEXT       -- 'agent' | 'llm' | 'tool' | 'custom'
   name            TEXT
   started_at      DATETIME   -- UTC
@@ -192,14 +201,16 @@ _current_span_id: ContextVar[str | None] = ContextVar('span_id', default=None)
 - All timestamps: `datetime.now(UTC)` (not `datetime.utcnow()`)
 
 ### span() context manager
-- Reads `_current_run_id` — if None, raise `RuntimeError("span() must be called inside a @trace function")`
+- Reads `_current_run_id` — if None, raise `RuntimeError("span() must be called inside a @trace-decorated function")`
 - Reads `_current_span_id` for parent linking
 - `.record(input=..., output=...)` stores on object until `__exit__` flushes to DB
 - `return False` from `__exit__` — never suppress exceptions
 
 ### JSON safety
 ```python
-def safe_json(obj):
+def _safe_json(obj):   # in storage.py; also prints a warning when it falls back
+    if obj is None:
+        return None
     try:
         return json.dumps(obj)
     except (TypeError, ValueError):
@@ -214,11 +225,13 @@ def safe_json(obj):
 # activate virtualenv (always do this first)
 source .venv/bin/activate
 
-# install SDK in editable mode (works again — venv lives in .venv.nosync)
-pip install -e "packages/sdk[dev]"
+# rebuild the virtualenv (from the repo root; needed if the folder moves)
+python3 -m venv --clear .venv.nosync && ln -sfn .venv.nosync .venv
+.venv/bin/python -m pip install -e "packages/sdk[dev]" -r packages/api/requirements.txt openai
 
-# run tests
-pytest packages/sdk/tests/ -v
+# run tests (keep "python -m": the API tests import api/index.py from the repo root)
+python -m pytest packages/sdk/tests
+DATABASE_URL="sqlite:///$(mktemp -d)/shares.db" python -m pytest packages/api/tests
 
 # seed sample traces, then run dashboard
 glasspipe demo
@@ -226,6 +239,9 @@ glasspipe dashboard              # → localhost:3000 (or --port N)
 
 # run API
 python packages/api/app.py       # → localhost:5051
+
+# preview the website
+python packages/web/serve.py     # → localhost:8000
 
 # verify SDK import
 python -c "from glasspipe import trace, span; print('ok')"
@@ -242,7 +258,8 @@ python -c "from glasspipe import trace, span; print('ok')"
   - `fix(sdk): handle JSON serialization of non-serializable outputs`
   - `docs: update README with quickstart`
 - Always commit BEFORE starting a new feature (clean checkpoint)
-- Push to `origin main` after each commit
+- Push to `origin main` after each commit (this deploys the live site; the
+  refresh branch stays local until Jonathan says otherwise)
 
 ---
 
@@ -314,6 +331,6 @@ We are the **fastest, lowest-friction path** from broken agent to shareable trac
 ## External resources
 
 - GitHub: `https://github.com/glasspipe/glasspipe` (org: glasspipe)
-- PRD v1.1: in `~/Desktop/glasspipe-private/` and on Google Drive → "GlassPipe" folder
+- PRD v1.1: in `~/Desktop/Projects/glasspipe-private/` and on Google Drive → "GlassPipe" folder
 - Landing page mockup: `packages/web/landing-mockup.html`
 - Competitor references: Langfuse, LangSmith, Helicone, Arize Phoenix

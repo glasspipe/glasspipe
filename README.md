@@ -44,7 +44,7 @@ Run your agent. Then:
 glasspipe dashboard
 ```
 
-Every LLM call, every tool, every step — captured and laid out as a visual timeline. Click any span to see exactly what went in and what came out. Share the whole trace with one click.
+OpenAI and Anthropic calls are recorded for you, and you can mark any other step with `span()`. It all shows up as a visual timeline. Click any span to see exactly what went in and what came out. Share the whole trace with one click.
 
 No agent handy? Seed realistic sample traces and explore:
 
@@ -55,11 +55,11 @@ glasspipe demo && glasspipe dashboard
 **What you get:**
 
 - **Waterfall timeline** — every span with duration, offset, and a click-through inspector
-- **Cost & token tracking** — per-call and per-run, with live cost ticker for in-flight runs
-- **Run diffing** — select two runs, see exactly which steps appeared, vanished, or slowed down
+- **Cost & token tracking** — per call and per run, updating while a run is still going
+- **Run comparison** — pick two runs and see which steps were added, removed, or changed speed
 - **Agent versions** — tag runs with `@trace(version="v1.3.0")`, filter the run list by version
 - **Anomaly watch** — flags suspected tool loops, cost spikes, and runaway step counts while a run is live
-- **Trace replay** — replay a run's waterfall in real time
+- **Trace replay** — watch a run's timeline play again in a few seconds
 - **One-click sharing** — mandatory redaction preview, then a public link; no account, ever
 
 ---
@@ -108,7 +108,7 @@ Your trace is waiting at `http://localhost:3000`.
 
 ## Auto-instrumentation
 
-GlassPipe automatically records every OpenAI and Anthropic call — no extra code needed:
+Inside a `@trace` function, GlassPipe automatically records calls made with OpenAI's `chat.completions.create` and Anthropic's `messages.create`. No extra code needed:
 
 ```python
 import openai
@@ -127,17 +127,17 @@ def my_agent(question):
 What gets captured automatically:
 - Model name
 - Prompt and completion tokens
-- Cost in USD
+- Cost in USD, for models GlassPipe knows the price of
 - Latency
-- Full input and output
+- The messages you sent and the text that came back
 
 ---
 
 ## Sharing a trace
 
-In the dashboard, click **Share** on any run.
+In the dashboard, open a run and click **Share**.
 
-A preview modal shows you exactly what will be made public. GlassPipe scans for secrets — API keys, tokens, emails, JWTs, credit cards — and auto-redacts every match before anything leaves your machine. Review the redacted preview, then confirm.
+A preview modal shows you exactly what will be made public. GlassPipe scans for secrets — API keys, tokens, emails, JWTs, credit cards — and hides every match before anything leaves your machine. No tool catches everything, so read the preview yourself, then confirm.
 
 You get a link like:
 
@@ -153,18 +153,18 @@ curl -X DELETE "https://glasspipe.dev/v1/trace/<id>?token=<delete-token>"
 
 **Privacy guarantees:**
 
-- Redaction happens on your machine, before upload. The server never sees the original data.
+- Redaction happens on your machine, before upload. The server only gets the version you previewed.
 - The dashboard's share flow always routes through the redacted preview.
 - Custom redaction patterns: set `GLASSPIPE_REDACT_PATTERNS` as a JSON dict in your environment.
 - Shared traces are public but unlisted — accessible only by direct link.
 
 ---
 
-## `[ EXAMPLES ]` Examples
+## Examples
 
 Live shared traces (no install needed):
 
-- [Competitive Intel Agent](https://glasspipe.dev/t/7sq3QX) — 8 spans: plan → analyze competitors → synthesize → draft brief → review
+- [Competitive Intel Agent](https://glasspipe.dev/t/7sq3QX) — 8 spans: search → plan → analyze competitors → synthesize → draft brief → review
 - [Support Agent](https://glasspipe.dev/t/TyvF6u) — 4 spans: classify → fetch → draft → review
 
 Working examples in the [`/examples`](examples/) folder:
@@ -178,7 +178,8 @@ python examples/competitive_intel_agent.py  # 8 spans with realistic token/cost 
 
 All of the above run without an API key. There's also a before/after pair
 (`live_customer_support_agent_*.py`) showing a real OpenAI-backed agent with
-and without instrumentation — those two need `OPENAI_API_KEY`.
+and without GlassPipe. Those two need `pip install openai` and an `OPENAI_API_KEY`,
+and they make real, paid API calls.
 
 Or skip the files entirely: `glasspipe demo` seeds four sample runs, including
 a failing one and two versions of the same agent so you can try run comparison
@@ -186,7 +187,7 @@ and version filtering.
 
 ---
 
-## `[ COMPARE ]` GlassPipe vs Langfuse vs LangSmith
+## GlassPipe vs Langfuse vs LangSmith
 
 Honest comparison. Pick the right tool for the job.
 
@@ -194,8 +195,8 @@ Honest comparison. Pick the right tool for the job.
 | ------------------------- | -------------- | ---------------- | ---------------- |
 | Install time              | ~60 seconds    | ~20 minutes      | ~20 minutes      |
 | Account required          | Never          | Yes              | Yes              |
-| Public share in one click | Yes            | No               | No               |
-| Local dashboard           | Yes            | No               | No               |
+| Public trace links        | Yes, free      | On some plans    | Yes              |
+| Runs on your computer     | Yes            | With Docker      | Self-hosted plan |
 | Team workspaces           | No             | Yes              | Yes              |
 | Production monitoring     | No             | Yes              | Yes              |
 | Async support             | No             | Yes              | Yes              |
@@ -203,12 +204,12 @@ Honest comparison. Pick the right tool for the job.
 
 ---
 
-## `[ LIMITS ]` What v1 doesn't do
+## What v1 doesn't do
 
 We'd rather you know now than discover it ten minutes in. v1 is intentionally minimal. It does **not**:
 
-- Support async Python (sync only — coming in v1.5)
-- Capture streaming responses (final results only)
+- Support async Python (regular functions only)
+- Capture the text, tokens or cost of streaming responses
 - Auto-instrument LangChain (raw OpenAI and Anthropic SDKs only)
 - Support languages other than Python
 - Provide team accounts, alerting, or production monitoring
@@ -217,20 +218,20 @@ If you need any of these today, use Langfuse, LangSmith, or Arize Phoenix. They'
 
 ---
 
-## `[ DEV ]` Built with
+## Built with
 
 Python 3.10+ · Flask · HTMX · SQLite · SQLAlchemy  
-Hosted share service: Railway + Postgres
+Hosted share service: Vercel + Supabase Postgres
 
 ---
 
-## `[ LIC ]` License
+## License
 
 MIT. Free forever. See [LICENSE](LICENSE).
 
 ---
 
-## `[ CTRB ]` Contributing
+## Contributing
 
 Issues and PRs welcome. This is v1 — there's plenty to improve.
 

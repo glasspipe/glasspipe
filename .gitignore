@@ -48,7 +48,7 @@ Thumbs.db
 .env.local
 .env.*.local
 
-# Internal planning docs (kept locally in ~/Desktop/glasspipe-private/)
+# Internal planning docs (kept locally in ~/Desktop/Projects/glasspipe-private/)
 /docs/*.pdf
 
 # Netlify local state

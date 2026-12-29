@@ -18,8 +18,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install SDK with dev dependencies
-        run: pip install -e "packages/sdk[dev]"
+      - name: Install the SDK and the share API
+        run: pip install -e "packages/sdk[dev]" -r packages/api/requirements.txt
 
-      - name: Run test suite
-        run: pytest packages/sdk/tests/ -v
+      - name: Run SDK tests
+        run: pytest packages/sdk/tests -v
+
+      - name: Run share API tests
+        # "python -m" puts the repo root on the path, so api/index.py can be imported
+        run: python -m pytest packages/api/tests -v
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/shares.db
