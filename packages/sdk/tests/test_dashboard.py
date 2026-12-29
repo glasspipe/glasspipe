@@ -136,3 +136,33 @@ def test_demo_seeder_creates_expected_runs(client):
     assert any(r.status == "error" for r in runs)
     versions = {r.agent_version for r in runs}
     assert {"v1.2.0", "v1.3.0"} <= versions
+
+
+@pytest.mark.parametrize("headers", [
+    {"Origin": "https://evil.example"},
+    {"Origin": "null"},
+    {"Origin": "http://localhost:5000"},  # another local app is still another site
+    {"Sec-Fetch-Site": "cross-site"},
+    {"Host": "evil.example"},
+])
+def test_other_websites_cannot_change_anything(client, headers):
+    before = _run_ids(client)
+    assert client.post("/runs/clear", headers=headers).status_code == 403
+    assert client.delete(f"/runs/{before[0]}", headers=headers).status_code == 403
+    assert client.post(f"/share/confirm/{before[0]}", headers=headers).status_code == 403
+    assert _run_ids(client) == before
+
+
+def test_rebound_host_cannot_read_traces(client):
+    assert client.get("/", headers={"Host": "evil.example"}).status_code == 403
+
+
+@pytest.mark.parametrize("host", ["localhost:3000", "127.0.0.1:3000", "[::1]:3000"])
+def test_dashboard_itself_can_make_changes(client, host):
+    headers = {"Host": host, "Origin": f"http://{host}", "Sec-Fetch-Site": "same-origin"}
+    assert client.post("/runs/clear", headers=headers).status_code == 200
+
+
+def test_extra_host_can_be_allowed(client, monkeypatch):
+    monkeypatch.setenv("GLASSPIPE_ALLOWED_HOSTS", "devbox.internal")
+    assert client.get("/", headers={"Host": "devbox.internal:3000"}).status_code == 200

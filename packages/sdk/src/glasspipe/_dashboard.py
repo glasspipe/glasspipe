@@ -6,6 +6,7 @@ import re as _re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 from flask import Flask, abort, jsonify, render_template, request
@@ -24,6 +25,49 @@ app = Flask(
     template_folder=str(_HERE / "templates"),
     static_folder=str(_HERE / "static"),
 )
+
+
+# ---------------------------------------------------------------------------
+# Keep other websites out
+#
+# The dashboard has no login, so any page open in the same browser could send
+# requests to it. Checking Host stops DNS rebinding (a hostile domain pointed at
+# 127.0.0.1); checking Origin stops cross-site deletes and shares.
+# ---------------------------------------------------------------------------
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _allowed_hosts() -> set[str]:
+    extra = os.environ.get("GLASSPIPE_ALLOWED_HOSTS", "")
+    return _LOCAL_HOSTS | {h.strip().lower() for h in extra.split(",") if h.strip()}
+
+
+@app.before_request
+def _reject_other_sites():
+    try:
+        host = urlsplit(f"//{request.host}").hostname
+    except ValueError:
+        host = None
+    if host not in _allowed_hosts():
+        abort(403, "Open the dashboard at localhost, or add this host to GLASSPIPE_ALLOWED_HOSTS.")
+
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    # Browsers always send Origin on cross-site writes; command-line tools don't.
+    origin = request.headers.get("Origin")
+    if origin is not None and urlsplit(origin).netloc.lower() != request.host.lower():
+        abort(403, "This request came from another website.")
+    if request.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+        abort(403, "This request came from another website.")
+
+
+@app.after_request
+def _security_headers(response):
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 def _utcnow() -> datetime:
