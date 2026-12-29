@@ -17,7 +17,7 @@
 #   my_agent("what is 2+2?")
 #
 # GlassPipe automatically captures the LLM call as a child span — no extra code
-# needed. Check ~/.glasspipe/traces.db to see model, tokens, cost, and latency.
+# needed. Run `glasspipe dashboard` to see the model, tokens, cost and time.
 
 from glasspipe import trace, span
 
@@ -50,4 +50,4 @@ if __name__ == "__main__":
     result2 = agent_with_llm("what is 2+2?")
     print(f"agent_with_llm returned: {result2}")
 
-    print("Traces written to ~/.glasspipe/traces.db")
+    print("\nRun 'glasspipe dashboard' to see the traces.")

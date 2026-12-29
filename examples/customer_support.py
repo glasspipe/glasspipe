@@ -5,8 +5,7 @@ A customer support agent that classifies an incoming request, fetches
 a relevant knowledge base article, drafts a response, and checks
 its quality before sending.
 
-Shows a tool span (fetch_kb_article) alongside custom spans — produces
-a 4-span waterfall with orange and green bars in the dashboard.
+Shows a tool span (fetch_kb_article) alongside custom spans, 4 in total.
 
 No API key required — all steps are simulated.
 
