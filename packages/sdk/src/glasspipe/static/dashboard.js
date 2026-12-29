@@ -1,16 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
 
-// ---- Light and dark ----
-$('theme').addEventListener('click', () => {
-  const root = document.documentElement;
-  const dark = root.dataset.theme
-    ? root.dataset.theme === 'dark'
-    : matchMedia('(prefers-color-scheme: dark)').matches;
-  root.dataset.theme = dark ? 'light' : 'dark';
-  try { localStorage.setItem('glasspipe-theme', root.dataset.theme); } catch { /* not saved */ }
-});
-
 // ---- Copy buttons ----
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-copy]');

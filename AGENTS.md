@@ -81,7 +81,7 @@ glasspipe/                          ← repo root, ~/Desktop/glasspipe
     │       ├── _dashboard_data.py  ← its data: run list, search, timelines, costs, comparing
     │       ├── _demo.py            ← `glasspipe demo` sample-trace seeder
     │       ├── templates/          ← dashboard Jinja templates (_ = part of a page)
-    │       ├── static/             ← style.css, dashboard.js, theme.js, vendored htmx.min.js
+    │       ├── static/             ← style.css, dashboard.js, vendored htmx.min.js
     │       └── instruments/        ← auto-patch openai, anthropic
     ├── api/                        ← hosted Flask share service, port 5051
     │   ├── app.py                  ← share/view/delete endpoints, pinned demo traces
@@ -250,7 +250,7 @@ python -c "from glasspipe import trace, span; print('ok')"
 
 Chosen 2026-12-29. Real flight recorders are bright orange. The website and the
 local dashboard use it; shared trace pages still have the old dark look and move
-to it next. The dashboard also has a dark mode (light-dark() in style.css).
+to it next. The dashboard has one look, no dark mode (decided 2026-12-29).
 
 ```css
 --orange:      #ff5a1f   /* brand colour, and the failed or slowest step */

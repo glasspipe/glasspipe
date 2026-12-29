@@ -1,30 +1,21 @@
-/* GlassPipe dashboard. One rule for colour: orange means "look here".
-   Every colour is written once, as light-dark(light, dark). */
+/* GlassPipe dashboard. One rule for colour: orange means "look here". */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --orange: #ff5a1f;
   --on-orange: #1b0c05;
-  --orange-text: light-dark(#b93600, #ff9a70);
-  --orange-soft: light-dark(#ffb796, #a8502b);
-  --page: light-dark(#f5f2f0, #130f0d);
-  --sheet: light-dark(#fff, #1f1916);
-  --tint: light-dark(#f8f5f3, #2a221e);
-  --ink: light-dark(#1b1512, #f6ece5);
-  --soft: light-dark(#6a5d54, #bcaca1);
-  --line: light-dark(#ece6e1, #352b26);
-  --bar: light-dark(#d8cac0, #64544a);
-  --button: light-dark(#1b1512, #f6ece5);
-  --on-button: light-dark(#fff, #1b1512);
+  --orange-text: #b93600;
+  --orange-soft: #ffb796;
+  --page: #f5f2f0;
+  --sheet: #fff;
+  --tint: #f8f5f3;
+  --ink: #1b1512;
+  --soft: #6a5d54;
+  --line: #ece6e1;
+  --bar: #d8cac0;
+  --button: #1b1512;
+  --on-button: #fff;
   --glide: cubic-bezier(.3, .9, .25, 1);
   --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
-}
-[data-theme=light] { color-scheme: light; }
-[data-theme=dark] { color-scheme: dark; }
-.dark-only, [data-theme=dark] .light-only { display: none; }
-[data-theme=dark] .dark-only { display: inline; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme=light]) .light-only { display: none; }
-  :root:not([data-theme=light]) .dark-only { display: inline; }
 }
 
 * { box-sizing: border-box; min-width: 0; }
@@ -59,8 +50,6 @@ button, select, summary, input[type=checkbox] { cursor: pointer; }
 #nav [aria-current] { background: #392e28; color: #fff; font-weight: 600; }
 #nav b { font-weight: 500; font-size: 13.5px; color: #a39186; font-variant-numeric: tabular-nums; }
 #nav b.bad { padding: 0 7px; border-radius: 9px; background: var(--orange); color: var(--on-orange); font-weight: 650; }
-#theme { border: 0; background: none; padding: 8px 12px; border-radius: 8px; text-align: left; color: #a39186; }
-#theme:hover { background: #2b221d; color: #fff; }
 
 /* Page */
 main { width: 100%; max-width: 1128px; margin: 0 auto; padding: 34px 32px 100px; }
