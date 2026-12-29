@@ -5,6 +5,7 @@ __pycache__/
 
 # Virtualenvs (.venv is a symlink to .venv.nosync so iCloud leaves it alone)
 .venv
+.venv [0-9]*
 .venv.nosync/
 venv/
 env/
