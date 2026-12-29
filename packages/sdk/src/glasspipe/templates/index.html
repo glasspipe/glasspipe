@@ -1,28 +1,36 @@
 {% extends "base.html" %}
+{% from "_macros.html" import glyph %}
 {% block content %}
 <div class="head">
   <h1>{{ filters.agent or {'error': 'Failed runs', 'running': 'Running now'}.get(filters.status, 'Runs') }}</h1>
   <form id="filters" role="search" action="/" hx-get="/" hx-trigger="input delay:200ms, submit" hx-target="#runs" hx-swap="outerHTML" hx-sync="#runs:replace" hx-push-url="true">
-    <input type="search" name="q" value="{{ filters.q or '' }}" placeholder="Search" aria-label="Search names, steps and errors" autocomplete="off">
+    <label class="search">
+      {{ glyph('search') }}
+      <input type="search" name="q" id="q" value="{{ filters.q or '' }}" placeholder="Search runs, steps, errors" aria-label="Search names, steps and errors" autocomplete="off">
+      <kbd title="Press / to search">/</kbd>
+      <button type="button" id="q-clear" aria-label="Clear the search">{{ glyph('close') }}</button>
+    </label>
     {% if versions %}
-    <select name="version" aria-label="Version">
-      <option value="">Any version</option>
-      {% for v in versions %}
-      <option{% if filters.version == v %} selected{% endif %}>{{ v }}</option>
-      {% endfor %}
-    </select>
+    <div class="menu" id="versions">
+      <button type="button" class="quiet" aria-expanded="false" aria-controls="versions-list">{{ glyph('tag') }}<span>{{ filters.version or 'Any version' }}</span>{{ glyph('down') }}</button>
+      <div class="choices" id="versions-list" role="radiogroup" aria-label="Version" hidden>
+        {% for v in [''] + versions %}
+        <label><input type="radio" name="version" value="{{ v }}"{% if (filters.version or '') == v %} checked{% endif %}><span>{{ v or 'Any version' }}</span>{{ glyph('check') }}</label>
+        {% endfor %}
+      </div>
+    </div>
     {% endif %}
     <input type="hidden" name="status" value="{{ filters.status or '' }}">
     <input type="hidden" name="agent" value="{{ filters.agent or '' }}">
   </form>
-  {% if total > 1 %}<button type="button" class="quiet" id="compare-start" aria-pressed="false">Compare</button>{% endif %}
+  {% if total > 1 %}<button type="button" class="quiet" id="compare-start" aria-pressed="false">{{ glyph('compare') }}Compare</button>{% endif %}
 </div>
 
 <div id="runs-seen" data-seen="{{ seen }}" hidden></div>
 {{ part }}
 
 <div class="compare-bar" id="compare-bar" hidden>
-  <span id="compare-text" aria-live="polite"></span>
+  {{ glyph('compare') }}<span id="compare-text" aria-live="polite"></span>
   <a class="button" id="compare-link" href="/compare">Compare</a>
   <button type="button" class="quiet" id="compare-clear">Cancel</button>
 </div>

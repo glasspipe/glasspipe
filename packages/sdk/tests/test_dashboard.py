@@ -203,7 +203,7 @@ def test_compare_pairs_steps_and_names_the_differences(client):
     html = client.get("/compare?a=one&b=two").get_data(as_text=True)
     assert "3.00s slower" in html
     assert html.count("only in the earlier run") == 1 and html.count("only in the later run") == 1
-    assert html.index("biggest change") < html.index("check")
+    assert html.index("biggest change") < html.index("<span>check</span>")
     assert client.get("/compare?a=one&b=one").status_code == 400
     assert client.get("/compare?a=one&b=nope").status_code == 404
 

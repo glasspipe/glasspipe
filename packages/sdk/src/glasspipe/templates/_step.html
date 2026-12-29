@@ -1,5 +1,5 @@
-{% from "_macros.html" import block, icon %}
-<h3>{{ span.name }}</h3>
+{% from "_macros.html" import block, icon, glyph %}
+<h3>{{ icon(span.kind) }}<span>{{ span.name }}</span></h3>
 <p class="soft">
   {{ KIND_NAMES.get(span.kind, 'Step') }}{% if usage and usage.model %} to {{ usage.model }}{% endif %}.{{ ' ' }}
   {% if duration_ms is none %}Still running.{% else %}Took {{ duration_ms | duration }}{% if usage and usage.unpriced %}, price unknown{% elif usage and usage.cost %} and cost {{ usage.cost | cost }}{% endif %}.{% endif %}{{ ' ' }}
@@ -7,16 +7,16 @@
   {% if context and context.percent >= 50 %}<b>That filled {{ '%.0f' % context.percent }}% of what this model can read at once.</b>{% endif %}
 </p>
 {% if span.error_message %}
-<p class="failure"><b>Why it failed</b>{{ span.error_message }}{% if error_note %}<span class="soft">{{ error_note }}</span>{% endif %}</p>
+<p class="failure"><b>{{ glyph('alert') }}Why it failed</b>{{ span.error_message }}{% if error_note %}<span class="soft">{{ error_note }}</span>{% endif %}</p>
 {% endif %}
 {% if notes %}
 <ul class="notes">
-  {% for note in notes %}<li{% if note.warn %} class="warn"{% endif %}>{{ note.text }}</li>{% endfor %}
+  {% for note in notes %}<li{% if note.warn %} class="warn"{% endif %}>{{ glyph(note.icon) }}<span>{{ note.text }}</span></li>{% endfor %}
 </ul>
 {% endif %}
-{{ block('What went in', input) }}
-{{ block('What came out', output) }}
+{{ block('What went in', input, 'in') }}
+{{ block('What came out', output, 'out') }}
 {% if input is none and output is none and not span.error_message %}
 <p class="soft none">{% if span.status == 'running' %}Nothing to show yet.{% else %}Nothing was recorded here. Call <code>.record(input=..., output=...)</code> inside the span to see it.{% endif %}</p>
 {% endif %}
-{% if metadata %}<details><summary>Extra details</summary>{{ block('', metadata) }}</details>{% endif %}
+{% if metadata %}<details><summary>{{ glyph('down') }}Extra details</summary>{{ block('', metadata) }}</details>{% endif %}

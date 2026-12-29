@@ -1,18 +1,18 @@
-{% from "_macros.html" import state %}
+{% from "_macros.html" import state, glyph %}
 <div id="runs" hx-get="{{ here }}" hx-trigger="every 3s" hx-swap="outerHTML">
 {% if alert %}
-<a class="alert" href="/run/{{ alert.id }}">
-  <span><b>{{ alert.name }} failed{% if alert.failed_step %} at {{ alert.failed_step }}{% endif %}</b>
+<a class="alert" data-spot="alert" href="/run/{{ alert.id }}">
+  {{ glyph('alert') }}<span><b>{{ alert.name }} failed{% if alert.failed_step %} at {{ alert.failed_step }}{% endif %}</b>
   {% if alert.error %}<span>{{ alert.error }}</span>{% endif %}</span>
-  <span class="button">See what happened</span>
+  <span class="button">See what happened {{ glyph('go') }}</span>
 </a>
 {% endif %}
 {% if days %}
 {% for day in days %}
-<h2 class="day">{{ day.label }}</h2>
-<ul class="sheet runs">
+<h2 class="day" data-spot="{{ day.label }}">{{ day.label }}</h2>
+<ul class="sheet runs" data-spot="runs {{ day.label }}">
   {% for run in day.runs %}
-  <li class="run">
+  <li class="run" data-spot="{{ run.id }}">
     <input type="checkbox" data-run="{{ run.id }}" aria-label="Compare {{ run.name }}, {{ run.started_at | when }}">
     {{ state(run.status, run.warnings) }}
     <div>
@@ -20,25 +20,27 @@
       <p>{{ describe_run(run) }}</p>
     </div>
     <time title="{{ run.started_at | when('full') }}">{{ run.started_at | when('ago') }}</time>
-    <button type="button" class="remove" aria-label="Delete {{ run.name }}, {{ run.started_at | when }}" title="Delete" hx-delete="{{ url_for('delete_run', run_id=run.id, **filters) }}" hx-confirm="Delete this run of {{ run.name }}? This can't be undone." hx-target="#runs" hx-swap="outerHTML">×</button>
+    <button type="button" class="remove" aria-label="Delete {{ run.name }}, {{ run.started_at | when }}" title="Delete" hx-delete="{{ url_for('delete_run', run_id=run.id, **filters) }}" hx-confirm="Delete this run of {{ run.name }}?" hx-target="#runs" hx-swap="outerHTML">{{ glyph('trash') }}</button>
   </li>
   {% endfor %}
 </ul>
 {% endfor %}
 <p class="more">
   {% if shown < total %}
-  <a class="quiet" href="{{ older }}" hx-get="{{ older }}" hx-target="#runs" hx-swap="outerHTML" hx-push-url="true">Show older runs</a>
+  <a class="quiet" href="{{ older }}" hx-get="{{ older }}" hx-target="#runs" hx-swap="outerHTML" hx-push-url="true">{{ glyph('down') }}Show older runs</a>
   <span>Showing {{ shown }} of {{ '{:,}'.format(total) }}</span>
   {% endif %}
-  {% if not filters %}<button type="button" class="link" hx-post="/runs/clear" hx-confirm="Delete every run? This can't be undone." hx-target="#runs" hx-swap="outerHTML">Delete all runs</button>{% endif %}
+  {% if not filters %}<button type="button" class="link" hx-post="/runs/clear" hx-confirm="Delete every run?" hx-target="#runs" hx-swap="outerHTML">{{ glyph('trash') }}Delete all runs</button>{% endif %}
 </p>
 {% elif filters %}
 <div class="empty sheet">
+  <span class="badge">{{ glyph('check' if filters == {'status': 'error'} else 'pulse' if filters == {'status': 'running'} else 'search') }}</span>
   <h2>{{ 'Nothing has failed' if filters == {'status': 'error'} else 'Nothing is running' if filters == {'status': 'running'} else 'No runs match' }}</h2>
   <p><a href="/">Show all runs</a></p>
 </div>
 {% else %}
 <div class="empty sheet">
+  <span class="badge">{{ glyph('agent') }}</span>
   <h2>No traces yet</h2>
   <p>Put <code>@trace</code> above your function and run it. It shows up here by itself.</p>
   <pre>from glasspipe import trace

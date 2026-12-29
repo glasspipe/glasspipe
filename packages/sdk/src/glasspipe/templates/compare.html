@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% from "_macros.html" import state, icon %}
+{% from "_macros.html" import state, icon, glyph %}
 {% block title %}Compare{% endblock %}
 {% block content %}
-<a class="back" href="/">All runs</a>
+<a class="back" href="/">{{ glyph('back') }}All runs</a>
 {% if error %}
 <div class="empty sheet"><h2>{{ error }}</h2><p>Press Compare above the list, then tick two runs.</p></div>
 {% else %}
@@ -19,7 +19,7 @@
 <div class="sides">
   {% for one, label in [(a, 'Earlier'), (b, 'Later')] %}
   <a class="sheet pad {{ label | lower }}" href="/run/{{ one.run.id }}">
-    <h2><i></i>{{ label }}</h2>
+    <h2><i></i>{{ label }}{{ glyph('go') }}</h2>
     <p>{{ state(one.run.status) }} <b>{{ one.run.name }}</b>{% if one.run.agent_version %} <span class="tag">{{ one.run.agent_version }}</span>{% endif %}</p>
     <p class="soft">{{ one.run.started_at | when('full') }}. Took {{ one.total_ms | duration }}{% if one.usage.cost %} and cost {{ 'at least ' if one.usage.unpriced }}{{ one.usage.cost | cost }}{% endif %}.</p>
   </a>
