@@ -2,33 +2,13 @@
 import time
 
 from glasspipe.trace import _current_run_id, _current_span_id, _new_id, _safe_write
-from glasspipe import storage
+from glasspipe import pricing, storage
 
-_PRICING: dict[str, tuple[float, float]] = {
-    "claude-opus-4-5":   (15.00, 75.00),
-    "claude-sonnet-4-5": (3.00,  15.00),
-    "claude-haiku-4-5":  (0.80,   4.00),
-    "claude-3-5-sonnet": (3.00,  15.00),
-    "claude-3-5-haiku":  (0.80,   4.00),
-    "claude-3-opus":     (15.00, 75.00),
-    "claude-3-haiku":    (0.25,   1.25),
-}
-
-
-def _normalize_model(model: str) -> str:
-    if not model:
-        return model
-    base = model.split("-202")[0].split("-2024")[0].split("-2025")[0]
-    if base.startswith("claude-3-5-"):
-        base = "claude-3-5-" + base.split("claude-3-5-")[1].split("-202")[0]
-    return base
+# The dashboard still imports these two names. Prices live in glasspipe.pricing.
+_PRICING = {model: (price.input, price.output) for model, price in pricing.ANTHROPIC.items()}
+_normalize_model = pricing.normalize_model
 
 _original = None
-
-
-def _compute_cost(model: str, input_tokens: int, output_tokens: int) -> float:
-    inp, out = _PRICING.get(model, _PRICING.get(_normalize_model(model), (0.0, 0.0)))
-    return (input_tokens * inp + output_tokens * out) / 1_000_000
 
 
 def _make_wrapper(original):
@@ -81,7 +61,7 @@ def _make_wrapper(original):
                 "prompt_tokens": input_tokens,
                 "completion_tokens": output_tokens,
                 "latency_ms": latency_ms,
-                "cost_usd": _compute_cost(model, input_tokens, output_tokens),
+                "cost_usd": pricing.cost_usd(model, input_tokens, output_tokens),
             }
             if is_stream:
                 meta["stream"] = True

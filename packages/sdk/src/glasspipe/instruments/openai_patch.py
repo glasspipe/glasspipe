@@ -4,33 +4,13 @@ import time
 from typing import Any
 
 from glasspipe.trace import _current_run_id, _current_span_id, _new_id, _safe_write
-from glasspipe import storage
+from glasspipe import pricing, storage
 
-_PRICING: dict[str, tuple[float, float]] = {
-    "gpt-4o":        (2.50,  10.00),
-    "gpt-4o-mini":   (0.15,   0.60),
-    "gpt-4-turbo":   (10.00, 30.00),
-    "gpt-3.5-turbo": (0.50,   1.50),
-    "o3-mini":       (1.10,   4.40),
-    "o4-mini":       (1.10,   4.40),
-    "gpt-4.1":       (2.00,   8.00),
-    "gpt-4.1-mini":  (0.40,   1.60),
-    "gpt-4.1-nano":  (0.10,   0.40),
-}
-
-
-def _normalize_model(model: str) -> str:
-    if not model:
-        return model
-    base = model.split("-202")[0].split("-2024")[0].split("-2025")[0]
-    return base
+# The dashboard still imports these two names. Prices live in glasspipe.pricing.
+_PRICING = {model: (price.input, price.output) for model, price in pricing.OPENAI.items()}
+_normalize_model = pricing.normalize_model
 
 _original = None
-
-
-def _compute_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:
-    inp, out = _PRICING.get(model, _PRICING.get(_normalize_model(model), (0.0, 0.0)))
-    return (prompt_tokens * inp + completion_tokens * out) / 1_000_000
 
 
 def _make_wrapper(original):
@@ -83,7 +63,7 @@ def _make_wrapper(original):
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "latency_ms": latency_ms,
-                "cost_usd": _compute_cost(model, prompt_tokens, completion_tokens),
+                "cost_usd": pricing.cost_usd(model, prompt_tokens, completion_tokens),
             }
             if is_stream:
                 meta["stream"] = True
