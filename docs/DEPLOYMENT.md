@@ -1,5 +1,8 @@
 # Deployment
 
+This explains the setup. For the steps to put a new version online, see
+[LAUNCH.md](LAUNCH.md).
+
 GlassPipe uses one Vercel project and one Supabase Free Postgres database:
 
 - Vercel serves the static marketing site from `packages/web`.
@@ -64,8 +67,8 @@ The single Vercel project serves:
 - `GET /t/<id>` and `GET /t/<id>/embed` from Flask
 - `GET /static/*` for the trace viewer's assets
 
-The first successful `POST /v1/share` creates the `shared_traces` table in the
-fresh Supabase database. The published SDK already posts to
+The first request that needs the database creates the `shared_traces` table in a
+fresh one. The published SDK already posts to
 `https://glasspipe.dev/v1/share`; local development can override that endpoint
 with `GLASSPIPE_SHARE_API`.
 

@@ -60,18 +60,21 @@ glasspipe/                          ← repo root, ~/Desktop/Projects/glasspipe
 ├── LICENSE                         ← MIT, 2026 Jonathan
 ├── README.md                       ← keep in sync with packages/sdk/README.md (PyPI copy,
 │                                     which uses full links on purpose)
+├── CHANGELOG.md                    ← what changed in each version of the package
 ├── vercel.json                     ← deploys the website, sends API paths to api/index.py
 ├── api/index.py                    ← Vercel entry point, imports packages/api/app.py
 ├── requirements.txt                ← what Vercel installs, same as packages/api's
 ├── .venv                           ← symlink to .venv.nosync/ (never commit)
 ├── docs/
-│   ├── DEPLOYMENT.md               ← Vercel + Supabase deployment runbook
+│   ├── DEPLOYMENT.md               ← how the website and share service are set up
+│   ├── LAUNCH.md                   ← checklist for putting a new version online
 │   └── dashboard.png               ← README screenshot
-├── examples/                       ← hello, research, support, competitive intel,
-│                                     live before/after pair (needs OPENAI_API_KEY)
+├── examples/                       ← short, and run by the tests. Only the live
+│                                     before/after pair needs OPENAI_API_KEY
 └── packages/
     ├── sdk/                        ← the pip-installable library
     │   ├── pyproject.toml          ← hatchling backend
+    │   ├── verify_publish.sh       ← builds and tries the package, publishes nothing
     │   ├── tests/
     │   └── src/glasspipe/
     │       ├── __init__.py         ← exports: trace, span, redact, detect
