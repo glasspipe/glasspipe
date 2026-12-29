@@ -1,7 +1,6 @@
 """Persistence layer — SQLAlchemy 2.x ORM models and DB write functions."""
 import json
 import os
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -96,18 +95,49 @@ def init_db() -> None:
 # JSON safety
 # ---------------------------------------------------------------------------
 
+def _describe(value) -> str:
+    try:
+        return repr(value)
+    except Exception:
+        return f"<{type(value).__name__}: could not be shown>"
+
+
+def _simplify(value):
+    """Turn one value that JSON cannot hold into something it can."""
+    dump = getattr(value, "model_dump", None)  # replies from the AI clients
+    if callable(dump) and not isinstance(value, type):
+        try:
+            return dump(mode="json", exclude_none=True)
+        except Exception:
+            pass
+    return _describe(value)
+
+
 def _safe_json(obj) -> str | None:
     if obj is None:
         return None
     try:
         return json.dumps(obj)
-    except (TypeError, ValueError):
-        print(
-            f"glasspipe warning: value is not JSON-serializable; falling back to repr(). "
-            f"Type: {type(obj).__name__}",
-            file=sys.stderr,
-        )
-        return json.dumps(repr(obj))
+    except Exception:
+        pass
+    try:
+        # Keep the overall shape; only the unusual values become text.
+        return json.dumps(obj, default=_simplify)
+    except Exception:
+        return json.dumps(_describe(obj))
+
+
+def _metadata_json(metadata) -> str | None:
+    """Metadata is always stored as an object, because every page that reads it
+    looks things up by name. Anything else is kept under the key "value"."""
+    if metadata is None:
+        return None
+    if isinstance(metadata, dict):
+        text_form = _safe_json(metadata)
+        if text_form.startswith("{"):
+            return text_form
+        return json.dumps({"value": json.loads(text_form)})
+    return _safe_json({"value": metadata})
 
 
 # ---------------------------------------------------------------------------
@@ -175,5 +205,5 @@ def write_span_end(
         span.error_message = error_message
         span.input_json = _safe_json(input)
         span.output_json = _safe_json(output)
-        span.metadata_json = _safe_json(metadata)
+        span.metadata_json = _metadata_json(metadata)
         session.commit()
