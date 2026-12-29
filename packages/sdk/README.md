@@ -13,6 +13,8 @@
 
 GlassPipe records what your AI agent does: every AI call, tool and step, with the time and cost of each. You look at it in a dashboard on your own computer, and you can share a run with a link.
 
+> This page describes the next version, which is nearly ready. `pip install glasspipe` still gives you 0.2.0, without async, streaming and the new dashboard. [What's changing](https://github.com/glasspipe/glasspipe/blob/main/CHANGELOG.md)
+
 ---
 
 ## Your first ten minutes

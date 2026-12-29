@@ -51,6 +51,7 @@ If something is wrong: **you** can go back to the previous version with Instant 
 Do this right after step 4. Until then the website describes features that `pip install glasspipe` doesn't have yet.
 
 - [ ] **You:** on GitHub, open Releases > Draft a new release. Create a tag like `v0.3.0` on `main`, paste in the changelog entry, and press Publish release. **This publishes to PyPI straight away, without asking again.**
+- [ ] Take the "next version" notes out of both READMEs (under the introduction) and the website's question about async.
 - [ ] Under Actions, wait for "Publish to PyPI". The TestPyPI part may fail. That is fine, as long as `publish-pypi` is green.
 
 ## 6. Try it like a stranger
