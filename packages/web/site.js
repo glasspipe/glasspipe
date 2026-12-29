@@ -142,13 +142,25 @@ function drawBuses() {
   }
   showNeed();
 }
-for (const { buttons } of ways) {
+for (const { bus, buttons } of ways) {
   for (const button of buttons) {
     button.addEventListener('click', () => {
       need = button;
       all('.fresh').forEach((w) => w.classList.remove('fresh'));
       drawBuses();
     });
+    // Pointing at a need follows its wire to the tool
+    button.addEventListener('pointerenter', () => {
+      if (!wide.matches) return; // the wires are hidden on small screens
+      const from = button.getBoundingClientRect();
+      const y = from.top + from.height / 2 - bus.getBoundingClientRect().top;
+      const path = all('path:not(.on, .signal)', bus).find((p) => Math.abs(p.getPointAtLength(0).y - y) < 2);
+      if (!path) return;
+      const near = path.cloneNode();
+      near.setAttribute('class', 'near');
+      path.after(near);
+    });
+    button.addEventListener('pointerleave', () => bus.querySelector('.near')?.remove());
   }
 }
 showNeed();
@@ -197,24 +209,29 @@ const SECRETS = new RegExp([
   '(?<us_ssn>\\b\\d{3}-\\d{2}-\\d{4}\\b)',
   '(?<phone_us>\\b(?:\\+?1[-.\\s]?)?\\(?[0-9]{3}\\)?[-.\\s]?[0-9]{3}[-.\\s]?[0-9]{4}\\b)',
 ].join('|'), 'g');
-$('try-in').addEventListener('input', () => {
-  const text = $('try-in').value;
+function redacted(name) {
+  const mark = document.createElement('mark');
+  mark.textContent = `[REDACTED:${name}]`;
+  return mark;
+}
+function hideSecrets(text) {
   const parts = [];
   let at = 0;
   for (const match of text.matchAll(SECRETS)) {
-    const mark = document.createElement('mark');
-    mark.textContent = `[REDACTED:${Object.keys(match.groups).find((name) => match.groups[name])}]`;
-    parts.push(text.slice(at, match.index), mark);
+    parts.push(text.slice(at, match.index), redacted(Object.keys(match.groups).find((name) => match.groups[name])));
     at = match.index + match[0].length;
   }
-  $('try-out').replaceChildren(...parts, text.slice(at));
-});
+  return [...parts, text.slice(at)];
+}
+$('try-in').addEventListener('input', () => $('try-out').replaceChildren(...hideSecrets($('try-in').value)));
 
 // ---- Your visit, recorded like a run. Nothing is stored or sent. ----
 const parts = [
-  ['Start of the page', '.hero'], ['Dashboard', '#dashboard'], ['Getting started', '#start'], ['Sharing', '.share'],
-  ['When to use it', '.choose'], ['Questions', '#questions'], ['This timeline', '#visit'],
-].map(([name, selector]) => ({ name, section: document.querySelector(selector), time: 0, spans: [], clicks: 0 }));
+  ['Start of the page', '.hero', 'the start of the page'], ['Dashboard', '#dashboard', 'the dashboard'],
+  ['Getting started', '#start', 'how to get started'], ['Sharing', '.share', 'the part about sharing'],
+  ['When to use it', '.choose', 'when to use it'], ['Questions', '#questions', 'the questions'],
+  ['This timeline', '#visit', 'this timeline'],
+].map(([name, selector, words]) => ({ name, words, section: document.querySelector(selector), time: 0, spans: [], clicks: 0 }));
 const visit = { time: 0, last: performance.now(), clicks: 0, on: true, visible: false, current: null };
 $('visit').hidden = false;
 
@@ -249,9 +266,10 @@ function record() {
   part.spans.at(-1).to = visit.time;
 }
 
+const longestPart = () => parts.reduce((a, b) => (b.time > a.time ? b : a));
 function drawVisit() {
   const share = (seconds) => `${(seconds / (visit.time || 1)) * 100}%`;
-  const longest = parts.reduce((a, b) => (b.time > a.time ? b : a));
+  const longest = longestPart();
   $('visit-time').textContent = whole.label.textContent = clock(visit.time);
   $('visit-seen').textContent = `${parts.filter((part) => part.spans.length).length} of ${parts.length}`;
   $('visit-clicks').textContent = visit.clicks;
@@ -277,7 +295,7 @@ function drawVisit() {
 
 document.addEventListener('click', (event) => {
   const target = event.target.closest('button, a');
-  if (!target || !visit.on || target === $('visit-stop')) return;
+  if (!target || !visit.on || target === $('visit-stop') || $('visit-share').contains(target)) return;
   record();
   visit.clicks += 1;
   const part = parts.find(({ section }) => section.contains(target)) ?? visit.current;
@@ -286,13 +304,96 @@ document.addEventListener('click', (event) => {
   part.track.append(mark);
 });
 document.addEventListener('visibilitychange', () => { visit.last = performance.now(); });
-$('visit-stop').addEventListener('click', () => {
+function setRecording(on) {
   record();
-  visit.on = !visit.on;
-  $('visit-status').textContent = visit.on ? 'running' : 'ok';
-  $('visit-stop').textContent = visit.on ? 'Stop recording' : 'Keep recording';
+  visit.on = on;
+  $('visit-status').textContent = on ? 'running' : 'ok';
+  $('visit-stop').textContent = on ? 'Stop recording' : 'Keep recording';
   drawVisit();
+}
+$('visit-stop').addEventListener('click', () => setRecording(!visit.on));
+
+// ---- Sharing your visit: the check, then the other person's side ----
+// Only a preview. It is all drawn here, and no link is made.
+function browserName() {
+  const find = (names) => names.find(([, pattern]) => pattern.test(navigator.userAgent))?.[0];
+  const browser = find([['Edge', /Edg/], ['Opera', /OPR/], ['Samsung Internet', /SamsungBrowser/], ['Firefox', /Firefox|FxiOS/], ['Chrome', /Chrome|CriOS/], ['Safari', /Safari/]]);
+  const system = find([['iPhone', /iPhone/], ['iPad', /iPad/], ['Android', /Android/], ['Mac', /Mac OS/], ['Windows', /Windows/], ['Chromebook', /CrOS/], ['Linux', /Linux/]]);
+  return [browser ?? 'Browser', system].filter(Boolean).join(' on ');
+}
+
+function drawFacts() {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Unknown';
+  const screenSize = `${innerWidth} × ${innerHeight}`;
+  const typed = $('try-in').value.trim();
+  const facts = [
+    ['Browser', browserName(), [redacted('browser')]],
+    ['Time zone', zone, [redacted('time_zone')]],
+    ['Window size', screenSize, [screenSize]],
+  ];
+  // Only if they changed the text in "Try it"
+  if (typed && typed !== $('try-in').defaultValue.trim()) facts.push(['You typed', typed, hideSecrets(typed)]);
+  $('visit-facts').replaceChildren(...facts.map(([name, before, after]) => {
+    const fact = document.createElement('div');
+    fact.innerHTML = '<dt></dt><dd><span class="before"></span><span class="after"></span></dd>';
+    fact.querySelector('dt').textContent = name;
+    fact.querySelector('.before').textContent = before;
+    fact.querySelector('.after').replaceChildren(...after);
+    return fact;
+  }));
+  $('visit-facts').querySelectorAll('.after:has(mark)').forEach((after, i) => {
+    after.parentElement.classList.add('private');
+    after.style.setProperty('--i', i);
+  });
+}
+
+let stage = 0; // 0: your visit, 1: the check, 2: what the other person sees
+let resume = true;
+function showStage(next) {
+  if (next === 1) {
+    resume = visit.on;
+    setRecording(false);
+    drawFacts();
+    $('visit-hidden').textContent = `${$('visit-facts').querySelectorAll('mark').length} details hidden.`;
+    const { clicks } = visit;
+    const clicked = clicks ? `clicked ${clicks === 1 ? 'once' : `${clicks} times`}` : "didn't click anything";
+    $('visit-told').textContent = `They can tell you spent longest on ${longestPart().words} and ${clicked}. They can't tell which browser you use or what time zone you're in.`;
+  }
+  stage = next;
+  $('visit').classList.toggle('checked', stage > 0);
+  $('visit').classList.toggle('shared', stage === 2);
+  all('.says p', $('visit')).forEach((text, i) => text.classList.toggle('on', i === stage));
+  $('visit-next').textContent = ['Share this visit', 'See their side', 'Back to your visit'][stage];
+  $('visit-place').textContent = ['live', 'not sent', 'preview'][stage];
+  if (stage === 0) setRecording(resume);
+}
+
+// Crossing to the other side: one line passes over the screen and the same
+// visit carries on behind it, as the other person sees it.
+function cross(next) {
+  const change = () => {
+    showStage(next);
+    drawTrail();
+    follow(performance.now());
+  };
+  if (calm || !document.startViewTransition) return change();
+  document.documentElement.classList.add('crossing');
+  document.documentElement.classList.toggle('returning', next === 0);
+  document.startViewTransition(change).finished.finally(() => document.documentElement.classList.remove('crossing', 'returning'));
+}
+$('visit-next').addEventListener('click', (event) => {
+  if (event.detail > 1) return; // a double click should not skip the check
+  if (stage === 0) showStage(1);
+  else cross(stage === 1 ? 2 : 0);
 });
+$('visit-cancel').addEventListener('click', () => {
+  showStage(0);
+  $('visit-next').focus({ preventScroll: true });
+});
+const updateFacts = () => { if (stage === 0) drawFacts(); };
+$('try-in').addEventListener('input', updateFacts);
+addEventListener('resize', updateFacts);
+drawFacts();
 
 record();
 drawVisit();
@@ -406,9 +507,10 @@ function drawTrail() {
   ];
 
   // Orange everywhere, black where the page itself is orange
+  const orangeParts = all('.share, .shared').map(place);
   const stop = (y, colour) => `<stop offset="${y / height}" stop-color="${colour}"/>`;
   $('trail').innerHTML = `<linearGradient id="trail-ink" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${height}">
-    ${stop(0, '#ff5a1f')}${stop(share.top, '#ff5a1f')}${stop(share.top, '#1b0c05')}${stop(share.bottom, '#1b0c05')}${stop(share.bottom, '#ff5a1f')}</linearGradient>`;
+    ${stop(0, '#ff5a1f')}${orangeParts.map(({ top, bottom }) => stop(top, '#ff5a1f') + stop(top, '#1b0c05') + stop(bottom, '#1b0c05') + stop(bottom, '#ff5a1f')).join('')}</linearGradient>`;
 
   let total = 0;
   const samples = []; // how far along the wire each height on the page is

@@ -24,3 +24,12 @@ def test_website_try_it_box_uses_the_real_rules():
     assert rules
     for name, pattern in rules:
         assert pattern.replace("\\\\", "\\") == PATTERNS[name], name
+
+
+def test_website_visit_extra_rules_look_like_real_custom_rules():
+    script = PAGE.with_name("site.js").read_text()
+    assert "[REDACTED:${name}]" in script
+    for name, value in {"browser": "Chrome on Mac", "time_zone": "Asia/Tokyo"}.items():
+        assert f"redacted('{name}')" in script
+        assert name not in PATTERNS  # the page says these two are extra rules
+        assert redact(value, {name: re.escape(value)}) == f"[REDACTED:{name}]"
