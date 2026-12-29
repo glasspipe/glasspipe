@@ -1,0 +1,38 @@
+{# The small pages: not found, expired, temporarily down. Nothing else has to
+   load for them to look right, because one of them is for when things are broken. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b1512">
+  <title>{% block title %}{% endblock %} | GlassPipe</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; background: #f5f2f0; color: #1b1512; font: 16px/1.55 Archivo, system-ui, sans-serif; }
+    header { background: #1b1512; padding: 0 max(20px, calc(50vw - 532px)); }
+    header a { display: inline-flex; align-items: center; gap: 10px; min-height: 56px; color: #fff; font-size: 18px; font-weight: 750; font-stretch: 114%; text-decoration: none; }
+    header svg { width: 27px; height: 26px; }
+    main { place-self: center; width: min(460px, 100% - 32px); margin: 32px 0 12vh; padding: 36px 32px; border: 1px solid #ece6e1; border-radius: 14px; background: #fff; box-shadow: 0 1px 2px #1b15120a, 0 10px 24px -14px #1b151226; }
+    main svg { width: 46px; height: 46px; padding: 11px; border: 1px solid #ece6e1; border-radius: 13px; background: #f8f5f3; color: #1b1512; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    h1 { margin: 18px 0 8px; font-size: 25px; line-height: 1.25; font-weight: 700; font-stretch: 108%; letter-spacing: -.01em; }
+    p { margin: 0 0 10px; color: #6a5d54; }
+    main a { display: inline-flex; align-items: center; min-height: 44px; margin-top: 14px; padding: 0 18px; border-radius: 10px; background: #1b1512; color: #fff; font-weight: 600; text-decoration: none; }
+    main a:hover { background: #3a2e27; }
+    :focus-visible { outline: 2px solid #1b1512; outline-offset: 2px; }
+    header :focus-visible { outline-color: #fff; }
+    @media (prefers-reduced-motion: no-preference) { main a { transition: background-color .16s, scale .22s cubic-bezier(.22, .9, .24, 1); } main a:active { scale: .96; } }
+  </style>
+</head>
+<body>
+  <header><a href="https://glasspipe.dev/">{% include "_logo.html" %}GlassPipe</a></header>
+  <main>
+    <svg viewBox="0 0 24 24" aria-hidden="true">{% block icon %}{% endblock %}</svg>
+    <h1>{{ self.title() }}</h1>
+    {% block text %}{% endblock %}
+    <a href="https://glasspipe.dev/">Go to glasspipe.dev</a>
+  </main>
+</body>
+</html>

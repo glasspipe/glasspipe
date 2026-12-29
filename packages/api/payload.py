@@ -95,6 +95,8 @@ def clean_payload(body) -> dict:
             "output": sp.get("output"),
             "metadata": sp.get("metadata"),
         })
+        if sp.get("error_message") is not None:
+            clean_spans[-1]["error_message"] = _text(sp["error_message"], "span.error_message")
 
     clean = {"run": clean_run, "spans": clean_spans}
     try:

@@ -34,12 +34,25 @@ def _share(client, payload):
 
 def test_trace_content_cannot_break_out_into_html(client):
     p = _payload()
-    p["run"].update(name=EVIL, error_message=EVIL, id=EVIL)
+    p["run"].update(name=EVIL, error_message=EVIL, id=EVIL, status="error")
     p["spans"][0].update(id=EVIL, name=EVIL, kind=EVIL, input=EVIL, output={EVIL: EVIL})
-    p["spans"][0]["metadata"].update(model=EVIL, latency_ms=EVIL, prompt_tokens=EVIL, cost_usd=EVIL)
-    html = client.get(f"/t/{_share(client, p)}").get_data(as_text=True)
-    assert "<img src=x" not in html
-    assert html.count("</script>") == 1
+    p["spans"][0]["metadata"].update(model=EVIL, latency_ms=EVIL, prompt_tokens=EVIL, cost_usd=EVIL,
+                                     stop_reason=EVIL, error_type=EVIL, error_at=EVIL, settings={EVIL: EVIL})
+    call = {"name": EVIL, "arguments": {EVIL: EVIL}}
+    p["spans"] += [
+        {**p["spans"][0], "status": "error", "error_message": EVIL, "metadata": {"error_type": EVIL, "error_at": EVIL}},
+        {**p["spans"][0], "input": [{"role": EVIL, "content": EVIL}, {"role": "assistant", "tool_calls": [call]}],
+         "output": {"text": EVIL, "tool_calls": [call], "thinking": EVIL, "refusal": EVIL}},
+        {**p["spans"][0], "input": [{"role": "user", "content": [{"type": EVIL, EVIL: EVIL}]}], "output": [[EVIL]],
+         "metadata": EVIL},
+        {**p["spans"][0], "input": f"[REDACTED:{EVIL}] [REDACTED:key]{EVIL}"},
+    ]
+    trace_id = _share(client, p)
+    for page in ("", "/embed"):
+        html = client.get(f"/t/{trace_id}{page}").get_data(as_text=True)
+        assert html.count("&lt;img src=x") > 20
+        assert "<img" not in html
+        assert html.count("</script>") == 1
 
 
 def test_only_our_script_may_run(client):
@@ -48,7 +61,10 @@ def test_only_our_script_may_run(client):
     nonces = []
     for resp in (first, second):
         nonce = re.search(r"script-src 'nonce-([\w-]+)'", resp.headers["Content-Security-Policy"]).group(1)
-        assert f'<script nonce="{nonce}">' in resp.get_data(as_text=True)
+        # Our script is a file of its own; no page has any script written into it
+        assert re.findall(r"<script[^>]*>[^<]*", resp.get_data(as_text=True)) == [
+            f'<script nonce="{nonce}" src="/static/trace.js" defer>'
+        ]
         nonces.append(nonce)
     assert nonces[0] != nonces[1]
     assert not re.search(r"\son\w+=", first.get_data(as_text=True))
@@ -107,6 +123,12 @@ def test_too_large_upload(client, monkeypatch):
     assert "too large" in resp.get_json()["error"]
 
 
+def test_absurdly_deep_upload_is_refused(client):
+    resp = client.post("/v1/share", data="[" * 100_000 + "]" * 100_000, content_type="application/json")
+    assert resp.status_code == 400
+    assert "nested too deeply" in resp.get_json()["error"]
+
+
 def _store_raw(payload):
     from datetime import datetime, timedelta
     import app as service
@@ -129,7 +151,7 @@ def test_older_stored_traces(client):
     old = _payload()
     old["spans"][0]["output_json"] = '{"old": "shape"}'
     html = client.get(f"/t/{_store_raw(old)}").get_data(as_text=True)
-    assert '"old": "shape"' in html
+    assert "<dt>old</dt><dd>shape</dd>" in html
 
 
 def test_delete_token_with_unusual_characters(client):
@@ -138,6 +160,32 @@ def test_delete_token_with_unusual_characters(client):
 
 
 def test_missing_numbers_are_not_shown_as_zero(client):
-    html = client.get(f"/t/{_share(client, _payload())}").get_data(as_text=True)
-    assert '"cost_usd": 0.5' in html
-    assert '"latency_ms"' not in html
+    p = _payload()
+    assert "It cost <b>50¢</b>" in client.get(f"/t/{_share(client, p)}").get_data(as_text=True)
+    del p["spans"][0]["metadata"]["cost_usd"]
+    html = client.get(f"/t/{_share(client, p)}").get_data(as_text=True)
+    assert "What it cost isn't known" in html and "price unknown" in html
+    assert "$0" not in html
+
+
+def test_text_that_cannot_be_sent_or_indented_still_displays(client):
+    p = _payload()
+    p["run"]["name"] = "half an emoji \ud83d"
+    deep = "end"
+    for _ in range(400):
+        deep = [deep]
+    p["spans"][0]["input"] = deep
+    assert client.get(f"/t/{_share(client, p)}").status_code == 200
+
+
+def test_steps_that_start_each_other_or_share_an_id_all_display(client):
+    p = _payload()
+    step = p["spans"][0]
+    p["spans"] = [
+        {**step, "id": "a", "parent_span_id": "b", "name": "one"},
+        {**step, "id": "b", "parent_span_id": "a", "name": "two"},
+        {**step, "id": "a", "parent_span_id": "a", "name": "three"},
+        {**step, "id": "c", "parent_span_id": "missing", "name": "four"},
+    ]
+    html = client.get(f"/t/{_share(client, p)}").get_data(as_text=True)
+    assert html.count('<details class="step') == 4

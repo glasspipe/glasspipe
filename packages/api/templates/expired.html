@@ -1,42 +1,7 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Trace expired — GlassPipe</title>
-  <meta name="description" content="Shared traces are stored for 30 days, then removed automatically.">
-  <meta property="og:title" content="Trace expired — GlassPipe">
-  <meta property="og:description" content="Shared traces are stored for 30 days, then removed automatically.">
-  <meta property="og:image" content="https://glasspipe.dev/og-image.jpg">
-  <meta property="og:type" content="website">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://glasspipe.dev/og-image.jpg">
-  <meta name="twitter:title" content="Trace expired — GlassPipe">
-  <meta name="twitter:description" content="Shared traces are stored for 30 days, then removed automatically.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
-  <link rel="stylesheet" href="/static/expired.css">
-</head>
-<body>
-  <header class="topbar">
-    <a class="topbar-logo" href="https://glasspipe.dev/" target="_blank" rel="noopener">
-      <img src="/static/logo.png" alt="" class="topbar-logo-img"><span class="topbar-text">glass<span class="accent">pipe</span></span>
-    </a>
-  </header>
-  <main>
-    <div class="error-card">
-      <div class="error-code">410</div>
-      <h1 class="error-title">Trace expired</h1>
-      <p class="error-body">
-        Shared traces are stored for 30 days, then removed automatically.
-        This one has passed its expiry date.
-      </p>
-      <div class="note">Traces expire 30 days after sharing.</div>
-      <a class="cta" href="https://glasspipe.dev/" target="_blank" rel="noopener">
-        Share a new trace →
-      </a>
-    </div>
-  </main>
-</body>
-</html>
+{% extends "notice.html" %}
+{% block title %}This link has expired{% endblock %}
+{% block icon %}<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>{% endblock %}
+{% block text %}
+<p>Shared runs are only kept for a limited time, and this one has passed its last day.</p>
+<p>The person who sent it can share the run again to make a new link.</p>
+{% endblock %}
