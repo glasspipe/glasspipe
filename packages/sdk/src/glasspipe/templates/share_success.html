@@ -30,7 +30,7 @@
 
     <div class="modal-actions modal-actions--success">
       <button class="btn-copy"
-              onclick="navigator.clipboard.writeText('{{ url }}').then(() => { this.textContent = 'Copied!'; setTimeout(() => this.textContent = 'Copy link', 2000); })">
+              onclick="navigator.clipboard.writeText({{ url|tojson|forceescape }}).then(() => { this.textContent = 'Copied!'; setTimeout(() => this.textContent = 'Copy link', 2000); })">
         Copy link
       </button>
       <a href="{{ url }}" target="_blank" rel="noopener" class="btn-view">

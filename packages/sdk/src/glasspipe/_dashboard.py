@@ -15,7 +15,6 @@ from sqlalchemy import delete as sql_delete, func, select
 from glasspipe._diff import diff_runs
 from glasspipe.instruments.anthropic_patch import _PRICING as _ANTHROPIC_PRICING, _normalize_model as _norm_anthropic
 from glasspipe.instruments.openai_patch import _PRICING as _OPENAI_PRICING, _normalize_model as _norm_openai
-from glasspipe.redact import detect, redact
 from glasspipe.storage import Run, Span, get_session, init_db
 
 _HERE = Path(__file__).parent
@@ -765,47 +764,25 @@ def anomalies_banner_route(run_id):
 
 @app.get("/share/preview/<run_id>")
 def share_preview(run_id):
+    """Show the exact payload that share_confirm would upload."""
+    from glasspipe.share import ShareError, prepare_share
+
     with get_session() as session:
-        run = session.get(Run, run_id)
-        if run is None:
+        if session.get(Run, run_id) is None:
             abort(404)
 
-        spans = session.execute(
-            select(Span).where(Span.run_id == run_id).order_by(Span.started_at)
-        ).scalars().all()
-
-        now = _utcnow()
-        run_end = run.ended_at or now
-        run_duration_ms = round(_ms(_safe_sub(run_end, run.started_at)))
-
-        total_redacted = 0
-        span_previews = []
-        for sp in spans:
-            sp_end = sp.ended_at or now
-            raw_input  = json.loads(sp.input_json)  if sp.input_json  else None
-            raw_output = json.loads(sp.output_json) if sp.output_json else None
-
-            # Count secrets before redacting so we can report the number
-            for raw in (raw_input, raw_output):
-                if raw is not None:
-                    total_redacted += len(detect(json.dumps(raw)))
-
-            span_previews.append({
-                "name": sp.name,
-                "kind": sp.kind,
-                "status": sp.status,
-                "duration_ms": round(_ms(_safe_sub(sp_end, sp.started_at)), 1),
-                "input":  redact(raw_input),
-                "output": redact(raw_output),
-            })
+    try:
+        payload, digest = prepare_share(run_id)
+    except ShareError as exc:
+        return render_template("share_error.html", error=str(exc))
 
     return render_template(
         "share_preview.html",
-        run=run,
-        run_duration_ms=run_duration_ms,
-        span_count=len(span_previews),
-        spans=span_previews,
-        total_redacted=total_redacted,
+        run=payload["run"],
+        spans=payload["spans"],
+        payload=payload,
+        digest=digest,
+        total_redacted=json.dumps(payload).count("[REDACTED:"),
     )
 
 
@@ -818,8 +795,14 @@ def share_cancel():
 def share_confirm(run_id):
     from glasspipe.share import share_run, ShareError
 
+    digest = request.form.get("digest")
+    if not digest:
+        return render_template(
+            "share_error.html", error="Review the run before sharing it."
+        ), 400
+
     try:
-        result = share_run(run_id)
+        result = share_run(run_id, reviewed_digest=digest)
         return render_template(
             "share_success.html",
             url=result["url"],

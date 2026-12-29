@@ -13,7 +13,7 @@
       </div>
       <p class="dimmed modal-subtitle">
         {% if total_redacted > 0 %}
-          Auto-redacted {{ total_redacted }} known pattern{{ 's' if total_redacted != 1 else '' }}. Review carefully &mdash; detection is not exhaustive.
+          Hid {{ total_redacted }} value{{ 's' if total_redacted != 1 else '' }} that looked sensitive. Review carefully &mdash; detection is not exhaustive.
         {% else %}
           No known patterns detected &mdash; but review carefully. Detection is not exhaustive.
         {% endif %}
@@ -22,9 +22,7 @@
       <div class="preview-run-summary">
         <span class="mono">{{ run.name }}</span>
         <span class="sep dimmed">·</span>
-        <span class="dimmed">{{ run_duration_ms }}ms</span>
-        <span class="sep dimmed">·</span>
-        <span class="dimmed">{{ span_count }} span{{ 's' if span_count != 1 else '' }}</span>
+        <span class="dimmed">{{ spans|length }} span{{ 's' if spans|length != 1 else '' }}</span>
         <span class="sep dimmed">·</span>
         {% if run.status == 'ok' %}
           <span class="badge badge-ok">ok</span>
@@ -38,6 +36,12 @@
 
     <!-- Scrollable span list -->
     <div class="preview-spans-scroll">
+      {% if run.error_message %}
+      <div class="preview-json-block">
+        <div class="preview-json-label">error message</div>
+        <pre class="preview-json">{{ run.error_message | redacted_json }}</pre>
+      </div>
+      {% endif %}
       {% for sp in spans %}
       <div class="preview-span">
         <div class="preview-span-header">
@@ -45,7 +49,6 @@
           <span class="badge badge-kind kind-{{ 'error' if sp.status == 'error' else sp.kind }}">
             {{ sp.kind }}
           </span>
-          <span class="mono dimmed">{{ sp.duration_ms }}ms</span>
           {% if sp.status == 'error' %}
             <span class="badge badge-error">error</span>
           {% endif %}
@@ -65,13 +68,24 @@
         </div>
         {% endif %}
 
-        {% if sp.input is none and sp.output is none %}
-        <p class="dimmed preview-no-data">no input/output recorded</p>
+        {% if sp.metadata is not none %}
+        <div class="preview-json-block">
+          <div class="preview-json-label">details</div>
+          <pre class="preview-json">{{ sp.metadata | redacted_json }}</pre>
+        </div>
+        {% endif %}
+
+        {% if sp.input is none and sp.output is none and sp.metadata is none %}
+        <p class="dimmed preview-no-data">no data recorded</p>
         {% endif %}
       </div>
       {% else %}
       <p class="dimmed empty">No spans recorded for this run.</p>
       {% endfor %}
+      <details class="preview-span">
+        <summary class="preview-json-label">Everything that will be sent, including IDs and times</summary>
+        <pre class="preview-json">{{ payload | redacted_json }}</pre>
+      </details>
     </div>
 
     <!-- Pinned action row -->
@@ -82,6 +96,7 @@
               hx-swap="innerHTML">Cancel</button>
       <button class="btn-confirm"
               hx-post="/share/confirm/{{ run.id }}"
+              hx-vals='{"digest": "{{ digest }}"}'
               hx-target="#modal-container"
               hx-swap="innerHTML">Share publicly →</button>
     </div>

@@ -1,4 +1,5 @@
 """Client for the hosted share service."""
+import hashlib
 import json
 import os
 import random
@@ -67,16 +68,30 @@ def _build_payload(run_id: str) -> dict:
     }
 
 
+def prepare_share(run_id: str) -> tuple[dict, str]:
+    """Return (payload, digest): exactly what would be uploaded, redacted, and a
+    fingerprint that ties a later upload to the version the user reviewed."""
+    try:
+        payload = redact_trace(_build_payload(run_id))
+    except ValueError as exc:
+        raise ShareError(str(exc)) from exc
+    canonical = json.dumps(payload, sort_keys=True).encode()
+    return payload, hashlib.sha256(canonical).hexdigest()
+
+
 def upload_run(run_id: str) -> str:
     """Package run + spans, redact secrets, and return a shareable URL."""
     return share_run(run_id)["url"]
 
 
-def share_run(run_id: str) -> dict:
+def share_run(run_id: str, reviewed_digest: str | None = None) -> dict:
     """Package run + spans, redact secrets, upload, and return share details.
 
     Returns {"url": str, "delete_token": str | None}. The delete token lets the
     owner remove the trace before its 30-day expiry via DELETE /v1/trace/<id>.
+
+    When reviewed_digest is given (the dashboard always gives it), the upload is
+    refused if the run no longer matches what the user reviewed.
 
     Behaviour:
     - GLASSPIPE_SHARE_API=mock  → local mock URL, no network call (for dev/testing)
@@ -88,8 +103,12 @@ def share_run(run_id: str) -> dict:
         "https://glasspipe.dev/v1/share",
     )
 
-    payload = _build_payload(run_id)
-    payload = redact_trace(payload)
+    payload, digest = prepare_share(run_id)
+    if reviewed_digest is not None and reviewed_digest != digest:
+        raise ShareError(
+            "This run changed after you reviewed it, so nothing was sent. "
+            "Close this and click Share to review it again."
+        )
 
     if api_url == "mock":
         return {

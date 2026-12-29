@@ -1,4 +1,6 @@
 """Flask test-client tests for the local dashboard."""
+import re
+
 import pytest
 
 from glasspipe._demo import seed_demo_traces
@@ -114,7 +116,11 @@ def test_share_preview_renders(client):
 def test_share_confirm_mock_shows_url_and_delete_token(client, monkeypatch):
     monkeypatch.setenv("GLASSPIPE_SHARE_API", "mock")
     ids = _run_ids(client)
-    html = client.post(f"/share/confirm/{ids[0]}").get_data(as_text=True)
+    preview = client.get(f"/share/preview/{ids[0]}").get_data(as_text=True)
+    digest = re.search(r'"digest": "([0-9a-f]{64})"', preview).group(1)
+    html = client.post(
+        f"/share/confirm/{ids[0]}", data={"digest": digest}
+    ).get_data(as_text=True)
     assert "glasspipe.dev/t/" in html
     assert "Delete token" in html
 
