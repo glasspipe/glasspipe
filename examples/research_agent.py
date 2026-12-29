@@ -1,59 +1,42 @@
-"""
-GlassPipe example — research_agent.py
+"""An async agent that reads three pages at the same time. No API key needed.
 
-A multi-step research agent that demonstrates how GlassPipe captures
-a full trace with multiple spans across different kinds of work.
-
-No API key required — LLM calls are simulated.
+In the dashboard, the three fetch_page steps overlap: they ran side by side.
 
 Run:
     python examples/research_agent.py
-
-Then open the dashboard to see the trace:
     glasspipe dashboard
 """
+import asyncio
+
 from glasspipe import trace, span
 
 
+async def fetch_page(url, seconds):
+    async with span("fetch_page", kind="tool") as s:
+        await asyncio.sleep(seconds)  # stands in for a real download
+        text = f"What {url} says about the topic."
+        s.record(input={"url": url}, output={"text": text})
+        return text
+
+
 @trace
-def research_agent(topic: str) -> str:
-    # Step 1: plan what to do
-    with span("plan", kind="custom") as s:
-        plan = f"I will research '{topic}' by searching and synthesizing sources."
-        s.record(
-            input={"topic": topic},
-            output={"plan": plan},
-        )
+async def async_research_agent(topic):
+    with span("plan") as s:
+        urls = ["example.com/guide", "example.com/news", "example.com/paper"]
+        s.record(input={"topic": topic}, output={"urls": urls})
 
-    # Step 2: search (simulated tool call — would be a real API in production)
-    with span("web_search", kind="tool") as s:
-        results = [
-            f"Result 1: {topic} is a rapidly evolving field with broad applications.",
-            f"Result 2: Recent advances in {topic} include improved tooling and observability.",
-            f"Result 3: Practitioners working with {topic} report significant productivity gains.",
-        ]
-        s.record(
-            input={"query": topic, "num_results": 3},
-            output={"results": results, "source": "simulated"},
-        )
+    pages = await asyncio.gather(
+        fetch_page(urls[0], 0.2),
+        fetch_page(urls[1], 0.4),
+        fetch_page(urls[2], 0.3),
+    )
 
-    # Step 3: synthesize (simulated LLM call — would be openai/anthropic in production)
-    with span("synthesize", kind="custom") as s:
-        summary = (
-            f"Based on research: {topic} is important because it enables developers "
-            "to observe and debug AI agent behaviour with minimal code changes. "
-            "Key benefits include reduced debugging time and shareable traces."
-        )
-        s.record(
-            input={"results": results, "style": "concise"},
-            output={"summary": summary, "word_count": len(summary.split())},
-        )
+    with span("summarize") as s:
+        summary = f"Read {len(pages)} pages about {topic}."
+        s.record(input={"pages": pages}, output={"summary": summary})
 
     return summary
 
 
 if __name__ == "__main__":
-    print("Running research agent...")
-    result = research_agent("AI agent observability")
-    print(f"\nResult:\n{result}")
-    print("\nRun 'glasspipe dashboard' to see the trace.")
+    print(asyncio.run(async_research_agent("AI agents")))

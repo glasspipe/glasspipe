@@ -15,7 +15,7 @@ httpx = pytest.importorskip("httpx")
 ASK = [{"role": "user", "content": "Weather?"}]
 
 
-def sse(events, named=False):
+def sse(events, named=False, http=httpx):
     lines = []
     for event in events:
         if named:
@@ -23,7 +23,7 @@ def sse(events, named=False):
         lines.append(f"data: {json.dumps(event)}\n\n")
     if not named:
         lines.append("data: [DONE]\n\n")
-    return httpx.Response(200, headers={"content-type": "text/event-stream"}, content="".join(lines).encode())
+    return http.Response(200, headers={"content-type": "text/event-stream"}, content="".join(lines).encode())
 
 
 CHAT = {
@@ -80,13 +80,13 @@ def openai_server(request):
     return sse(events)
 
 
-def anthropic_server(request):
+def anthropic_server(request, http):
     body = json.loads(request.content)
     message = {"id": "m", "type": "message", "role": "assistant", "model": "claude-opus-4-5",
                "content": [{"type": "text", "text": "Sunny"}], "stop_reason": "end_turn", "stop_sequence": None,
                "usage": {"input_tokens": 1000, "output_tokens": 100}}
     if not body.get("stream"):
-        return httpx.Response(200, json=message)
+        return http.Response(200, json=message)
     return sse([
         {"type": "message_start", "message": {**message, "content": [], "stop_reason": None,
                                               "usage": {"input_tokens": 1000, "output_tokens": 1}}},
@@ -97,7 +97,7 @@ def anthropic_server(request):
         {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
          "usage": {"output_tokens": 100}},
         {"type": "message_stop"},
-    ], named=True)
+    ], named=True, http=http)
 
 
 @pytest.fixture()
@@ -123,10 +123,12 @@ def openai(recorded):
 @pytest.fixture()
 def anthropic(recorded):
     lib = pytest.importorskip("anthropic")
-    transport = httpx.MockTransport(anthropic_server)
+    # Newer versions use a package called httpx2 and refuse objects from httpx.
+    http = getattr(lib._base_client, "httpx2", httpx)
+    transport = http.MockTransport(lambda request: anthropic_server(request, http))
     return (
-        lib.Anthropic(api_key="test", http_client=httpx.Client(transport=transport)),
-        lib.AsyncAnthropic(api_key="test", http_client=httpx.AsyncClient(transport=transport)),
+        lib.Anthropic(api_key="test", http_client=http.Client(transport=transport)),
+        lib.AsyncAnthropic(api_key="test", http_client=http.AsyncClient(transport=transport)),
     )
 
 

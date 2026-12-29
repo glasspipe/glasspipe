@@ -7,108 +7,72 @@
 [![Tests](https://github.com/glasspipe/glasspipe/actions/workflows/tests.yml/badge.svg)](https://github.com/glasspipe/glasspipe/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-00c2ff)](https://github.com/glasspipe/glasspipe/blob/main/LICENSE)
 
+![The GlassPipe dashboard, showing the steps of one run](https://raw.githubusercontent.com/glasspipe/glasspipe/main/docs/dashboard.png)
+
+---
+
+GlassPipe records what your AI agent does: every AI call, tool and step, with the time and cost of each. You look at it in a dashboard on your own computer, and you can share a run with a link.
+
+---
+
+## Your first ten minutes
+
+### 1. Install it
+
+You need Python 3.10 or newer. `python3 --version` shows yours. Install into a virtual environment, because many computers refuse to install Python packages without one:
+
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate      # on Windows: .venv\Scripts\activate
 pip install glasspipe
 ```
 
-![GlassPipe dashboard — waterfall timeline with span inspector](https://raw.githubusercontent.com/glasspipe/glasspipe/main/docs/dashboard.png)
+If you already have a virtual environment for your project, activate that one and run only the last line. No account, no API key, nothing to set up.
 
----
-
-## The problem
-
-You built an AI agent. It takes 47 seconds and costs $3 per run. You have no idea why.
-
-The logs look like soup. You add print statements. You still don't know. You're flying blind.
-
-GlassPipe fixes this in 60 seconds.
-
----
-
-## How it works
-
-Add one decorator:
-
-```python
-from glasspipe import trace
-
-@trace
-def my_agent(question):
-    # your existing code, completely untouched
-    return answer
-```
-
-Run your agent. Then:
+### 2. Look around with sample runs
 
 ```bash
+glasspipe demo
 glasspipe dashboard
 ```
 
-OpenAI and Anthropic calls are recorded for you, and you can mark any other step with `span()`. It all shows up as a visual timeline. Click any span to see exactly what went in and what came out. Share the whole trace with one click.
+The first command adds four made-up runs. The second opens the dashboard at `http://localhost:3000`. It keeps going until you press Ctrl+C, so use a second terminal for everything else, and run `source .venv/bin/activate` there too. If port 3000 is already in use, run `glasspipe dashboard --port 3001`.
 
-No agent handy? Seed realistic sample traces and explore:
+Click a run, then click any step to see what went in and what came out.
 
-```bash
-glasspipe demo && glasspipe dashboard
-```
+### 3. Record your own run
 
-**What you get:**
-
-- **Waterfall timeline** — every span with duration, offset, and a click-through inspector
-- **Cost & token tracking** — per call and per run, updating while a run is still going
-- **Run comparison** — pick two runs and see which steps were added, removed, or changed speed
-- **Agent versions** — tag runs with `@trace(version="v1.3.0")`, filter the run list by version
-- **Anomaly watch** — flags suspected tool loops, cost spikes, and runaway step counts while a run is live
-- **Trace replay** — watch a run's timeline play again in a few seconds
-- **One-click sharing** — mandatory redaction preview, then a public link; no account, ever
-
----
-
-## Install
-
-```bash
-pip install glasspipe
-```
-
-Requires Python 3.10+. No account. No API key. No configuration.
-
----
-
-## Quickstart
+Save this as `first_trace.py`:
 
 ```python
 from glasspipe import trace, span
 
 @trace
-def research_agent(topic):
-    # Manual spans for your own steps
-    with span("plan", kind="custom") as s:
+def my_first_agent(topic):
+    with span("plan") as s:
         plan = f"I will research: {topic}"
         s.record(input={"topic": topic}, output={"plan": plan})
 
-    # Tool calls
     with span("web_search", kind="tool") as s:
         results = ["Result 1", "Result 2"]
         s.record(input={"query": topic}, output={"results": results})
 
     return results
 
-research_agent("AI agent observability")
+print(my_first_agent("AI agents"))
 ```
-
-Then open the dashboard:
 
 ```bash
-glasspipe dashboard
+python first_trace.py
 ```
 
-Your trace is waiting at `http://localhost:3000`.
+The run shows up in the dashboard by itself. `@trace` records one call of your function as a run. Each `span()` inside it is one step. Set `kind="tool"` for tools; leave it out for everything else.
 
 ---
 
-## Auto-instrumentation
+## Use it on a real agent
 
-Inside a `@trace` function, GlassPipe automatically records calls made with OpenAI's `chat.completions` and `responses`, and Anthropic's `messages`. No extra code needed:
+Put `@trace` above the function that starts your agent. Calls to OpenAI (`chat.completions` and `responses`) and Anthropic (`messages`) inside it are recorded for you. This example needs `pip install openai` and an `OPENAI_API_KEY`:
 
 ```python
 import openai
@@ -116,77 +80,85 @@ from glasspipe import trace
 
 @trace
 def my_agent(question):
-    # This call is automatically captured — model, tokens, cost, latency
     response = openai.chat.completions.create(
-        model="gpt-4o",
-        messages=[{"role": "user", "content": question}]
+        model="gpt-6-luna",
+        messages=[{"role": "user", "content": question}],
     )
     return response.choices[0].message.content
+
+print(my_agent("Why is the sky blue?"))
 ```
 
-What gets captured automatically:
-- Model name
-- Prompt and completion tokens
-- Cost in USD, for models GlassPipe knows the price of
-- Latency
-- The messages you sent and the text that came back, including streamed answers
-- Which tools the model asked for, and what it passed to them
+For each AI call you see:
 
-This works in regular and `async` functions. When you stream from OpenAI, GlassPipe also asks OpenAI for the token counts, because they aren't sent otherwise. Your program doesn't see the difference.
+- the messages you sent and the answer, including streamed answers
+- which tools the model asked for, and what it passed to them
+- the model, tokens, time and cost. The cost is an estimate from public prices, and shows as unknown when GlassPipe doesn't know the price
+
+It also works on `async` functions and on functions that use `yield`. When you stream from OpenAI's `chat.completions`, GlassPipe also asks OpenAI for the token counts, because they aren't sent otherwise. Your program doesn't see the difference.
 
 ---
 
-## Sharing a trace
+## What the dashboard shows
 
-In the dashboard, open a run and click **Share**.
+- **Steps:** what ran, in what order, how long each step took, and which one failed or was slowest
+- **Cost:** tokens and cost for each AI call and for the whole run
+- **Compare:** put two runs side by side and see which steps were added, removed or changed speed
+- **Versions:** mark runs with `@trace(version="v1.3.0")` and filter by version
+- **Warnings while a run is going:** a tool that seems stuck in a loop, a high cost, far more steps than usual, or a run that takes over 5 minutes
+- **Replay:** watch a run happen again in a few seconds
 
-A preview modal shows you exactly what will be made public. GlassPipe scans for secrets — API keys, tokens, emails, JWTs, credit cards — and hides every match before anything leaves your machine. No tool catches everything, so read the preview yourself, then confirm.
+---
 
-You get a link like:
+## Sharing a run
 
-```
-https://glasspipe.dev/t/7sq3QX
-```
+Open a run and click **Share**. You first see exactly what will be sent. Common secrets, such as API keys, passwords, emails and card numbers, are already hidden. No tool catches everything, so read it yourself, then click **Create public link**.
 
-Anyone can open it — [try that one](https://glasspipe.dev/t/7sq3QX), it's live. No account, ever. Traces expire after 30 days, and sharing gives you a delete token to revoke a trace early:
+You get a link like [glasspipe.dev/t/7sq3QX](https://glasspipe.dev/t/7sq3QX). Anyone who has the link can open it, without an account. It works for 30 days.
+
+To be able to remove it sooner, open **Delete token** and save the command before you close the window. It is shown only once:
 
 ```bash
 curl -X DELETE "https://glasspipe.dev/v1/trace/<id>?token=<delete-token>"
 ```
 
-**Privacy guarantees:**
-
-- Redaction happens on your machine, before upload. The server only gets the version you previewed.
-- The dashboard's share flow always routes through the redacted preview.
-- Custom redaction patterns: set `GLASSPIPE_REDACT_PATTERNS` as a JSON dict in your environment.
-- Shared traces are public but unlisted — accessible only by direct link.
+Nothing leaves your computer until you click **Create public link**, and secrets are hidden before anything is sent.
 
 ---
 
 ## Examples
 
-Live shared traces (no install needed):
+Two shared runs you can open right now:
 
-- [Competitive Intel Agent](https://glasspipe.dev/t/7sq3QX) — 8 spans: search → plan → analyze competitors → synthesize → draft brief → review
-- [Support Agent](https://glasspipe.dev/t/TyvF6u) — 4 spans: classify → fetch → draft → review
+- [Competitive Intel Agent](https://glasspipe.dev/t/7sq3QX), 8 steps
+- [Support Agent](https://glasspipe.dev/t/TyvF6u), 4 steps
 
-Working examples in the [`/examples`](https://github.com/glasspipe/glasspipe/tree/main/examples) folder:
+The [`examples`](https://github.com/glasspipe/glasspipe/tree/main/examples) folder isn't part of the package, so download the project first:
 
 ```bash
-python examples/hello.py                    # minimal — two spans
-python examples/research_agent.py           # 3 spans: plan, search, synthesize
-python examples/customer_support.py         # 4 spans: classify, fetch, draft, review
-python examples/competitive_intel_agent.py  # 8 spans with realistic token/cost data
+git clone https://github.com/glasspipe/glasspipe.git
+cd glasspipe
+python examples/hello.py                    # the smallest one: two steps
+python examples/research_agent.py           # async: three pages read at the same time
+python examples/streaming_agent.py          # an answer that arrives word by word
+python examples/customer_support.py         # a model that asks for a tool
+python examples/competitive_intel_agent.py  # 8 steps with tokens and cost
 ```
 
-All of the above run without an API key. There's also a before/after pair
-(`live_customer_support_agent_*.py`) showing a real OpenAI-backed agent with
-and without GlassPipe. Those two need `pip install openai` and an `OPENAI_API_KEY`,
-and they make real, paid API calls.
+None of these need an API key. Two more show the same real OpenAI agent [without](https://github.com/glasspipe/glasspipe/blob/main/examples/live_customer_support_agent_before.py) and [with](https://github.com/glasspipe/glasspipe/blob/main/examples/live_customer_support_agent_traced.py) GlassPipe. They need `pip install openai` and an `OPENAI_API_KEY`, and each makes two paid calls that cost well under a cent.
 
-Or skip the files entirely: `glasspipe demo` seeds four sample runs, including
-a failing one and two versions of the same agent so you can try run comparison
-and version filtering.
+---
+
+## Settings
+
+Your runs are saved in one file on your computer: `~/.glasspipe/traces.db`. Everything below is optional. Set it as an environment variable:
+
+| Variable | What it does |
+|---|---|
+| `GLASSPIPE_DB_PATH` | Save runs in a different file. The folder must already exist. Use the same value for your agent and the dashboard |
+| `GLASSPIPE_AGENT_VERSION` | The version for runs that don't set one in `@trace` |
+| `GLASSPIPE_COST_ALERT_USD` | Warn when a run costs more than this while it is going (default 0.50) |
+| `GLASSPIPE_REDACT_PATTERNS` | Hide more before sharing, as JSON: `{"order_id": "ORD-\\d+"}` |
 
 ---
 
@@ -209,9 +181,9 @@ Honest comparison. Pick the right tool for the job.
 
 ## What v1 doesn't do
 
-We'd rather you know now than discover it ten minutes in. v1 is intentionally minimal. It does **not**:
+GlassPipe is small on purpose. It does **not**:
 
-- Auto-instrument LangChain (raw OpenAI and Anthropic SDKs only)
+- Record LangChain by itself (only the OpenAI and Anthropic libraries)
 - Support languages other than Python
 - Provide team accounts, alerting, or production monitoring
 
@@ -236,8 +208,8 @@ MIT. Free forever. See [LICENSE](https://github.com/glasspipe/glasspipe/blob/mai
 
 Issues and PRs welcome. This is v1 — there's plenty to improve.
 
+- [See what changed](https://github.com/glasspipe/glasspipe/blob/main/CHANGELOG.md)
 - [Open an issue](https://github.com/glasspipe/glasspipe/issues)
-- [Start a discussion](https://github.com/glasspipe/glasspipe/discussions)
 
 ---
 
