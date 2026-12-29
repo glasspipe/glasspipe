@@ -53,6 +53,7 @@
         <path d="M1202 615H4000"/>
         <path d="M1180 740H1330L1450 860H4000"/>
       </g>
+      <g class="touched" id="touched"></g>
       <g class="pulses">
         <path d="M681.7 1051V3400" pathLength="100" style="--delay:1.5s"/>
         <path d="M842.5 1107V1230L960 1348V3400" pathLength="100" style="--delay:2.4s"/>
@@ -333,6 +334,34 @@
           <div class="no"><h4>Needs our server</h4><ul><li>Shared links</li></ul></div>
         </div>
     </div></div>
+  </div>
+</div></section>
+
+<section class="run" id="visit" hidden><div class="wrap">
+  <div class="intro">
+    <h2>This is your visit to this page</h2>
+    <p>GlassPipe shows you what your agent did in the same way. This recording stays in your browser.</p>
+  </div>
+  <div class="window" role="group" aria-label="Timeline of your visit">
+    <div class="window-bar"><img src="/brand/logo-on-light.svg" alt="" width="29" height="28"><span>glasspipe</span><span class="address">live</span></div>
+    <div class="window-body">
+      <div class="run-head">
+        <h3>your_visit <span class="ok" id="visit-status">running</span></h3>
+        <dl>
+          <div><dt>Time</dt><dd id="visit-time"></dd></div>
+          <div><dt>Sections seen</dt><dd id="visit-seen"></dd></div>
+          <div><dt>Clicks</dt><dd id="visit-clicks"></dd></div>
+        </dl>
+      </div>
+      <div class="visit-chart">
+        <div class="ticks" id="visit-ticks" aria-hidden="true"></div>
+        <ul id="visit-rows"></ul>
+      </div>
+      <div class="visit-foot">
+        <p class="legend"><i class="plan"></i>Section <i class="synthesize"></i>Where you spent longest <i class="dot"></i>Click</p>
+        <button type="button" class="press" id="visit-stop">Stop recording</button>
+      </div>
+    </div>
   </div>
 </div></section>
 </main>

@@ -54,6 +54,8 @@ h1 { font-size: clamp(43px, 6.7vw, 92px); line-height: .97; letter-spacing: -.02
 /* The logo, wired into the section below. The drawing itself is never changed. */
 .art { display: block; width: 100%; max-width: 400px; overflow: visible; }
 .wires { stroke: var(--wire); stroke-width: 13; }
+.touched { stroke: #fff; stroke-width: 13; }
+.touched path { stroke-dasharray: 0 9999; }
 .pulses { stroke: var(--ink-orange); stroke-width: 13; }
 .pulses path, .spark { stroke-dasharray: 0 200; }
 .spark { stroke-width: 25; }
@@ -266,6 +268,26 @@ mark { background: var(--orange); color: var(--ink-orange); padding: 1px 3px; }
 .no li { color: var(--deck-soft); }
 .no li::before { background: none; border: 2px solid var(--deck-soft); }
 
+/* The visitor's own visit, drawn like a run */
+.visit-chart { --l: 244px; --r: 90px; position: relative; padding-top: 34px; margin-top: 20px; border-top: 1px solid var(--line); }
+.visit-chart .ticks { top: 12px; }
+.visit-chart .ticks span { left: var(--at); white-space: nowrap; }
+.visit-chart ul { list-style: none; padding: 0; position: relative; }
+.visit-chart li { display: grid; grid-template-columns: 220px minmax(0, 1fr) 66px; gap: 14px; align-items: center; min-height: 46px; padding: 5px 10px; }
+.visit-chart li + li > :first-child { padding-left: 20px; }
+.visit-chart b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.visit-chart .unseen { color: var(--soft); }
+.track { position: relative; height: 28px; }
+.track i { position: absolute; inset-block: 0; min-width: 2px; background: var(--ink); }
+.visit-chart li:first-child i { background: var(--line); }
+.visit-chart .longest i { background: var(--orange); }
+.visit-chart li > :first-child { white-space: nowrap; }
+.visit-chart li:not(.longest) em { display: none; }
+.track u, .legend .dot { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 3px solid var(--ink); }
+.track u { position: absolute; top: 8px; margin-left: -6px; }
+.visit-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 14px 30px; margin-top: 8px; }
+.visit-foot .legend .dot { margin-bottom: -1px; }
+
 .end { padding-block: clamp(52px, 7vw, 104px); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 40px 8vw; }
 .end h2 { font-size: clamp(38px, 6.4vw, 86px); line-height: .98; letter-spacing: -.02em; }
 .end p { margin: 20px 0 28px; font-size: clamp(18px, 1.5vw, 20px); color: var(--deck-soft); max-width: 30em; }
@@ -282,7 +304,7 @@ mark { background: var(--orange); color: var(--ink-orange); padding: 1px 3px; }
 .foot a { display: inline-block; padding-block: 8px; }
 
 @media (min-width: 901px) and (max-width: 1100px) {
-  .ticks span:nth-child(even) { font-size: 0; } /* no room for the half seconds */
+  .chart .ticks span:nth-child(even) { font-size: 0; } /* no room for the half seconds */
   #view-timeline { grid-template-columns: minmax(0, 1fr) 64px 270px; }
 }
 @media (max-width: 900px) {
@@ -319,6 +341,11 @@ mark { background: var(--orange); color: var(--ink-orange); padding: 1px 3px; }
   .three li { padding: 0 0 0 36px; }
   .three li::before { top: 0; bottom: -34px; left: 7px; right: auto; width: 4px; height: auto; }
   .three li:last-child::before { right: auto; bottom: 0; }
+  .visit-chart { --l: 0px; --r: 0px; }
+  .visit-chart li { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; padding: 7px 0; }
+  .visit-chart li + li > :first-child { padding-left: 0; }
+  .track { grid-row: 2; grid-column: 1 / -1; height: 18px; }
+  .track u { top: 3px; }
   /* Name and time on one line, bar underneath */
   .steps button { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; padding: 9px 8px; }
   .steps i { grid-row: 2; grid-column: 1 / -1; height: 18px; }
@@ -391,6 +418,9 @@ mark { background: var(--orange); color: var(--ink-orange); padding: 1px 3px; }
   @keyframes send { from { transform: translateX(-26px); } to { transform: translateX(240px); } }
   .days i { transition: background .2s, scale .3s var(--spring); }
   .days i.gone { scale: .7; }
+
+  .track u { animation: drop .4s var(--spring); }
+  @keyframes drop { from { scale: 0; } }
 
   /* Each step pops up when the wire gets to it, and the last logo lights up */
   .three .code { transition: scale .7s var(--spring), translate .7s var(--spring), opacity .3s; }

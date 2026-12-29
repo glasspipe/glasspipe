@@ -273,6 +273,8 @@ Fonts:
 - The website's running idea: one wire draws itself down the page as you scroll
   (site.js, "trail"), from the hero logo through each section to the last logo.
   New sections should connect to it.
+- The last section draws the visitor's own visit as a run (site.js, "Your
+  visit"). It is real and stays in the browser: never store or send it.
 - Say plainly what things are ("What your dashboard looks like"). No made-up
   stories or drama in headings; an auto-playing "recorder" was tried and dropped.
 - Motion must explain something, and must stop for people who prefer less motion.

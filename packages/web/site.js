@@ -210,6 +210,154 @@ $('try-in').addEventListener('input', () => {
   $('try-out').replaceChildren(...parts, text.slice(at));
 });
 
+// ---- Your visit, recorded like a run. Nothing is stored or sent. ----
+const parts = [
+  ['Start of the page', '.hero'], ['Dashboard', '#dashboard'], ['Getting started', '#start'], ['Sharing', '.share'],
+  ['When to use it', '.choose'], ['Questions', '#questions'], ['This timeline', '#visit'],
+].map(([name, selector]) => ({ name, section: document.querySelector(selector), time: 0, spans: [], clicks: 0 }));
+const visit = { time: 0, last: performance.now(), clicks: 0, on: true, visible: false, current: null };
+$('visit').hidden = false;
+
+function addRow(name) {
+  const row = document.createElement('li');
+  row.innerHTML = '<span><span></span> <em>longest</em></span><span class="track" aria-hidden="true"></span><b></b>';
+  row.querySelector('span span').textContent = name;
+  $('visit-rows').append(row);
+  return { row, track: row.querySelector('.track'), label: row.querySelector('b') };
+}
+const whole = addRow('your_visit');
+whole.track.append(document.createElement('i'));
+for (const part of parts) Object.assign(part, addRow(part.name));
+
+const clock = (seconds) => (seconds < 60 ? `${seconds.toFixed(1)}s` : `${Math.floor(seconds / 60)}m ${String(Math.floor(seconds % 60)).padStart(2, '0')}s`);
+
+// Adds the time since the last call to the part in the middle of the screen
+function record() {
+  const now = performance.now();
+  const seconds = (now - visit.last) / 1000;
+  visit.last = now;
+  if (!visit.on || document.hidden) return;
+  const part = parts.findLast(({ section }) => section.getBoundingClientRect().top <= innerHeight / 2) ?? parts[0];
+  if (part !== visit.current) {
+    const bar = document.createElement('i');
+    part.track.prepend(bar);
+    part.spans.push({ bar, from: visit.time, to: visit.time });
+    visit.current = part;
+  }
+  visit.time += seconds;
+  part.time += seconds;
+  part.spans.at(-1).to = visit.time;
+}
+
+function drawVisit() {
+  const share = (seconds) => `${(seconds / (visit.time || 1)) * 100}%`;
+  const longest = parts.reduce((a, b) => (b.time > a.time ? b : a));
+  $('visit-time').textContent = whole.label.textContent = clock(visit.time);
+  $('visit-seen').textContent = `${parts.filter((part) => part.spans.length).length} of ${parts.length}`;
+  $('visit-clicks').textContent = visit.clicks;
+  whole.track.firstChild.style.width = '100%';
+  for (const part of parts) {
+    part.row.classList.toggle('longest', part === longest);
+    part.row.classList.toggle('unseen', !part.spans.length);
+    part.label.textContent = part.spans.length ? clock(part.time) : 'skipped';
+    for (const { bar, from, to } of part.spans) {
+      bar.style.left = share(from);
+      bar.style.width = share(to - from);
+    }
+    for (const mark of part.track.querySelectorAll('u')) mark.style.left = share(mark.dataset.at);
+  }
+  const gap = [1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1800].find((s) => visit.time / s <= 5) ?? 3600;
+  const ticks = [];
+  // Leave out a last label that would not fit
+  for (let at = 0; at < visit.time * 0.94; at += gap) {
+    ticks.push(`<span style="--at:${share(at)}">${at < 60 ? `${at}s` : `${+(at / 60).toFixed(1)}m`}</span>`);
+  }
+  $('visit-ticks').innerHTML = ticks.join('');
+}
+
+document.addEventListener('click', (event) => {
+  const target = event.target.closest('button, a');
+  if (!target || !visit.on || target === $('visit-stop')) return;
+  record();
+  visit.clicks += 1;
+  const part = parts.find(({ section }) => section.contains(target)) ?? visit.current;
+  const mark = document.createElement('u');
+  mark.dataset.at = visit.time;
+  part.track.append(mark);
+});
+document.addEventListener('visibilitychange', () => { visit.last = performance.now(); });
+$('visit-stop').addEventListener('click', () => {
+  record();
+  visit.on = !visit.on;
+  $('visit-status').textContent = visit.on ? 'running' : 'ok';
+  $('visit-stop').textContent = visit.on ? 'Stop recording' : 'Keep recording';
+  drawVisit();
+});
+
+record();
+drawVisit();
+setInterval(() => {
+  record();
+  if (visit.visible && visit.on && calm) drawVisit();
+}, calm ? 1000 : 100);
+function playVisit() {
+  if (!visit.visible) return;
+  if (visit.on) { record(); drawVisit(); }
+  if (!calm) requestAnimationFrame(playVisit);
+}
+new IntersectionObserver(([entry]) => {
+  const was = visit.visible;
+  visit.visible = entry.isIntersecting;
+  if (!was) playVisit();
+}).observe($('visit'));
+
+// ---- The wires around the logo light up near the mouse ----
+if (!calm && matchMedia('(hover: hover)').matches) {
+  const hero = document.querySelector('.hero');
+  const art = document.querySelector('.art');
+  const reach = 520; // in the drawing's own units
+  const wires = all('.wires path', art).map((path) => {
+    const lit = path.cloneNode();
+    $('touched').append(lit);
+    const points = [];
+    for (let at = 0; at <= Math.min(1800, path.getTotalLength()); at += 20) {
+      const { x, y } = path.getPointAtLength(at);
+      points.push({ at, x, y });
+    }
+    return { lit, points, at: 0, size: 0, toSize: 0, toAt: 0 };
+  });
+  let moving = 0;
+  const glide = () => {
+    moving = 0;
+    for (const w of wires) {
+      w.at += (w.toAt - w.at) * 0.22;
+      w.size += (w.toSize - w.size) * 0.16;
+      const start = Math.max(0, w.at - w.size / 2);
+      const length = Math.max(0, w.at + w.size / 2 - start);
+      w.lit.style.strokeDasharray = `0 ${start} ${length} 9999`;
+      if (Math.abs(w.toSize - w.size) > 1 || (w.size > 1 && Math.abs(w.toAt - w.at) > 1)) moving ||= requestAnimationFrame(glide);
+    }
+  };
+  hero.addEventListener('pointermove', (event) => {
+    const mouse = new DOMPoint(event.clientX, event.clientY).matrixTransform(art.getScreenCTM().inverse());
+    for (const w of wires) {
+      let best = { far: Infinity };
+      for (const p of w.points) {
+        const far = Math.hypot(p.x - mouse.x, p.y - mouse.y);
+        if (far < best.far) best = { far, at: p.at };
+      }
+      w.toAt = best.at;
+      if (w.size < 1) w.at = best.at;
+      w.toSize = Math.max(0, 1 - best.far / reach) * 520;
+    }
+    moving ||= requestAnimationFrame(glide);
+  });
+  hero.addEventListener('pointerleave', () => {
+    for (const w of wires) w.toSize = 0;
+    moving ||= requestAnimationFrame(glide);
+  });
+}
+
 // ---- The wire that runs down the page ----
 const NS = 'http://www.w3.org/2000/svg';
 let trail = null;
@@ -240,6 +388,7 @@ function drawTrail() {
   const guard = place($('guard'));
   const tool = place($('to-glasspipe'));
   const other = place($('to-other'));
+  const visit = place(document.querySelector('#visit .window'));
   const logo = place($('end-logo'));
   const dot = art.left + art.width * 0.5195; // the dot at the bottom of the logo
   const gutter = Math.min(26, win.left / 2);
@@ -252,7 +401,8 @@ function drawTrail() {
     [[dot, hero.bottom], [dot, win.top]],
     [[win.left, win.bottom - 40], [left, win.bottom - 40], [left, line], [right, line], [right, guard.top + 28], [guard.right, guard.top + 28]],
     [[down, guard.bottom], [down, tool.top]],
-    [[other.right, other.top + other.height / 2], [right, other.top + other.height / 2], [right, logo.top + logo.height * 0.527], [logo.right - 6, logo.top + logo.height * 0.527]],
+    [[other.right, other.top + other.height / 2], [right, other.top + other.height / 2], [right, visit.top + 24], [visit.right, visit.top + 24]],
+    [[visit.right, visit.bottom - 40], [right, visit.bottom - 40], [right, logo.top + logo.height * 0.527], [logo.right - 6, logo.top + logo.height * 0.527]],
   ];
 
   // Orange everywhere, black where the page itself is orange
