@@ -338,12 +338,19 @@
 </div></section>
 
 <section class="run" id="visit" hidden><div class="wrap">
-  <div class="intro">
-    <h2>This is your visit to this page</h2>
-    <p>GlassPipe shows you what your agent did in the same way. This recording stays in your browser.</p>
+  <div class="intro sides">
+    <div class="yours">
+      <h2>This is your visit to this page</h2>
+      <p>GlassPipe shows you what your agent did in the same way. This recording stays in your browser.</p>
+    </div>
+    <!-- site.js fills this in before it is shown. The text here keeps room for the longest version. -->
+    <div class="theirs">
+      <h2>This is what someone else would see</h2>
+      <p id="visit-told">They can tell you spent longest on the part about sharing and clicked 100 times. They can't tell which browser you use or what time zone you're in.</p>
+    </div>
   </div>
   <div class="window" role="group" aria-label="Timeline of your visit">
-    <div class="window-bar"><img src="/brand/logo-on-light.svg" alt="" width="29" height="28"><span>glasspipe</span><span class="address">live</span></div>
+    <div class="window-bar"><img src="/brand/logo-on-light.svg" alt="" width="29" height="28"><span>glasspipe</span><span class="address" id="visit-place">live</span></div>
     <div class="window-body">
       <div class="run-head">
         <h3>your_visit <span class="ok" id="visit-status">running</span></h3>
@@ -353,13 +360,25 @@
           <div><dt>Clicks</dt><dd id="visit-clicks"></dd></div>
         </dl>
       </div>
+      <div class="visit-share" id="visit-share">
+        <dl id="visit-facts"></dl>
+        <div class="says" aria-live="polite">
+          <p class="on">Your browser tells every page these things. Press Share to see what happens to them.</p>
+          <p><strong id="visit-hidden">2 details hidden.</strong> GlassPipe finds emails, phone numbers and keys by itself. Browser and time zone are extra rules, and you can add your own.</p>
+          <p><strong>This is only a preview.</strong> No link was made and nothing was sent.</p>
+        </div>
+        <div class="visit-actions">
+          <button type="button" class="quiet" id="visit-cancel">Cancel</button>
+          <button type="button" class="press" id="visit-next">Share this visit</button>
+        </div>
+      </div>
       <div class="visit-chart">
         <div class="ticks" id="visit-ticks" aria-hidden="true"></div>
         <ul id="visit-rows"></ul>
       </div>
       <div class="visit-foot">
         <p class="legend"><i class="plan"></i>Section <i class="synthesize"></i>Where you spent longest <i class="dot"></i>Click</p>
-        <button type="button" class="press" id="visit-stop">Stop recording</button>
+        <button type="button" class="quiet" id="visit-stop">Stop recording</button>
       </div>
     </div>
   </div>

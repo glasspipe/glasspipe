@@ -32,3 +32,16 @@ def test_deployment_smoke_test_payload_is_accepted():
     resp = client.post("/v1/share", json=payload)
     assert resp.status_code == 201
     assert client.get(f"/t/{resp.get_json()['id']}").status_code == 200
+
+
+def test_visit_preview_never_sends_or_stores_anything():
+    script = (WEB / "site.js").read_text()
+    for way_out in ("fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "localStorage", "sessionStorage", "document.cookie", "indexedDB"):
+        assert way_out not in script, way_out
+
+
+def test_visit_preview_says_it_is_one_and_shows_no_link():
+    html = (WEB / "index.html").read_text()
+    visit = html.split('id="visit"')[1].split("</section>")[0]
+    assert "This is only a preview.</strong> No link was made and nothing was sent." in visit
+    assert "glasspipe.dev" not in visit
