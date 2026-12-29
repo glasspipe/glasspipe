@@ -270,6 +270,9 @@ Fonts:
 - Flat colour and square corners. No gradients, glows or `[ BRACKET ]` labels.
 - Technical, not plain (asked for 2026-12-29). The main idea: circuit wires run
   out of the logo and carry a signal down towards the sample dashboard.
+- The website's running idea: one wire draws itself down the page as you scroll
+  (site.js, "trail"), from the hero logo through each section to the last logo.
+  New sections should connect to it.
 - Say plainly what things are ("What your dashboard looks like"). No made-up
   stories or drama in headings; an auto-playing "recorder" was tried and dropped.
 - Motion must explain something, and must stop for people who prefer less motion.

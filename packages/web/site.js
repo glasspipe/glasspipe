@@ -14,33 +14,70 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 }
 
 const $ = (id) => document.getElementById(id);
+const all = (selector, root = document) => [...root.querySelectorAll(selector)];
+const wide = matchMedia('(min-width: 901px)');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// Sample dashboard: click a step to see its details
-$('steps').addEventListener('click', (event) => {
-  const button = event.target.closest('button');
-  if (!button) return;
-  for (const b of $('steps').children) {
-    b.setAttribute('aria-pressed', b === button);
-    $(`step-${b.dataset.step}`).hidden = b !== button;
+// Draws a wire through points, with cut corners like the ones around the logo
+function wire(points, corner = 22) {
+  let d = `M${points[0]}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const [x, y] = points[i];
+    for (const [px, py] of [points[i - 1], points[i + 1]]) {
+      const length = Math.hypot(px - x, py - y);
+      const c = Math.min(corner, length / 2) / (length || 1);
+      d += `L${x + (px - x) * c} ${y + (py - y) * c}`;
+    }
   }
+  return `${d}L${points.at(-1)}`;
+}
+
+// ---- Sample dashboard ----
+const rows = all('button', $('steps'));
+const tabs = all('button', $('tabs'));
+let picked = rows.findIndex((row) => row.getAttribute('aria-pressed') === 'true');
+
+function placeMarkers() {
+  const row = rows[picked];
+  $('pick').style.height = `${row.offsetHeight}px`;
+  $('pick').style.transform = `translateY(${row.offsetTop}px)`;
+  const tab = tabs.find((t) => t.getAttribute('aria-selected') === 'true');
+  $('underline').style.transform = `translateX(${tab.offsetLeft}px) scaleX(${tab.offsetWidth})`;
+
+  // The wire from the selected step to its details
+  const from = $('steps').offsetTop + row.offsetTop + row.offsetHeight / 2;
+  const d = `M0 ${from}L16 ${from}L48 36L64 36`;
+  const path = $('link').querySelector('path');
+  path.setAttribute('d', d);
+  path.style.d = `path("${d}")`;
+  $('link').querySelector('circle').setAttribute('transform', 'translate(64 36)');
+}
+
+$('steps').addEventListener('click', (event) => {
+  const next = rows.indexOf(event.target.closest('button'));
+  if (next < 0 || next === picked) return;
+  // Details arrive from the direction you moved in
+  $('details').style.setProperty('--from', next > picked ? '16px' : '-16px');
+  picked = next;
+  rows.forEach((row, i) => {
+    row.setAttribute('aria-pressed', i === picked);
+    $(`step-${row.dataset.step}`).classList.toggle('on', i === picked);
+  });
+  placeMarkers();
   // On narrow screens the details sit below the list, often out of sight.
-  $(`step-${button.dataset.step}`).scrollIntoView({ block: 'nearest' });
+  $(`step-${rows[picked].dataset.step}`).scrollIntoView({ block: 'nearest', behavior: calm ? 'auto' : 'smooth' });
 });
 
-// Timeline and Cost tabs
-const tabs = [...$('tabs').children];
 function openTab(tab) {
   for (const t of tabs) {
     t.setAttribute('aria-selected', t === tab);
     t.tabIndex = t === tab ? 0 : -1;
-    $(t.getAttribute('aria-controls')).hidden = t !== tab;
+    $(t.getAttribute('aria-controls')).classList.toggle('on', t === tab);
   }
+  placeMarkers();
 }
 $('tabs').hidden = false;
-$('tabs').addEventListener('click', (event) => {
-  const tab = event.target.closest('button');
-  if (tab) openTab(tab);
-});
+for (const tab of tabs) tab.addEventListener('click', () => openTab(tab));
 $('tabs').addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
   const other = tabs.find((t) => t.tabIndex === -1);
@@ -48,13 +85,178 @@ $('tabs').addEventListener('keydown', (event) => {
   other.focus();
 });
 
-// Sharing: switch between the original data and what gets sent
+// ---- Sharing: switch between the original data and what gets sent ----
+const choices = all('button', $('guard-bar'));
 function showOriginal(original) {
   $('guard').classList.toggle('original', original);
-  $('guard-title').textContent = original ? 'On your computer' : 'In the shared link';
-  $('guard-toggle').textContent = original ? 'Hide the secrets' : 'Show the original';
+  for (const button of choices) button.setAttribute('aria-pressed', button.dataset.original === String(original));
   $('raw').setAttribute('aria-hidden', !original);
   $('safe').setAttribute('aria-hidden', original);
+  $('guard-foot').textContent = original ? '4 secrets found. Nothing has left your computer.' : '4 secrets hidden. Ready to share.';
 }
-$('guard-toggle').hidden = false;
-$('guard-toggle').addEventListener('click', () => showOriginal(!$('guard').classList.contains('original')));
+$('guard-bar').hidden = false;
+for (const button of choices) button.addEventListener('click', () => showOriginal(button.dataset.original === 'true'));
+
+// ---- When to use: wires from each need to the tool that fits ----
+function drawBuses() {
+  for (const way of all('.way')) {
+    const items = all('li', way);
+    const bus = way.querySelector('.bus');
+    const top = bus.getBoundingClientRect().top;
+    const middle = bus.getBoundingClientRect().height / 2;
+    bus.innerHTML = items.map((item, i) => {
+      const box = item.getBoundingClientRect();
+      const from = box.top + box.height / 2 - top;
+      const to = middle + (i - (items.length - 1) / 2) * 16;
+      // Outer wires turn first, so they never cross
+      const turn = 24 + Math.min(i, items.length - 1 - i) * 18;
+      return `<path pathLength="1" d="M0 ${from}H${turn}L${turn + Math.min(50, Math.abs(to - from))} ${to}H130"/>`;
+    }).join('');
+    items.forEach((item, i) => {
+      item.onmouseenter = () => bus.children[i].classList.add('hot');
+      item.onmouseleave = () => bus.children[i].classList.remove('hot');
+    });
+  }
+}
+
+// ---- The wire that runs down the page ----
+const NS = 'http://www.w3.org/2000/svg';
+let trail = null;
+
+// Position in the page, ignoring any scroll animation on the element
+function place(el) {
+  let x = 0;
+  let y = 0;
+  for (let node = el; node; node = node.offsetParent) {
+    x += node.offsetLeft;
+    y += node.offsetTop;
+  }
+  return { left: x, top: y, right: x + el.offsetWidth, bottom: y + el.offsetHeight, height: el.offsetHeight };
+}
+
+function drawTrail() {
+  trail = null;
+  $('trail').replaceChildren();
+  if (!wide.matches) return;
+
+  const width = document.documentElement.clientWidth;
+  const height = document.body.offsetHeight;
+  const art = document.querySelector('.art').getBoundingClientRect();
+  const hero = place(document.querySelector('.hero'));
+  const win = place(document.querySelector('.window'));
+  const steps = place(document.querySelector('.three'));
+  const share = place(document.querySelector('.share'));
+  const guard = place($('guard'));
+  const tool = place($('to-glasspipe'));
+  const other = place($('to-other'));
+  const logo = place($('end-logo'));
+  const dot = art.left + art.width * 0.5195; // the dot at the bottom of the logo
+  const gutter = Math.min(26, win.left / 2);
+  const left = win.left - gutter;
+  const right = Math.min(width - 6, win.right + gutter);
+  const line = steps.top + 9;
+  const down = tool.right - 60; // clear of the heading next to it
+
+  const routes = [
+    [[dot, hero.bottom], [dot, win.top]],
+    [[win.left, win.bottom - 40], [left, win.bottom - 40], [left, line], [right, line], [right, guard.top + 28], [guard.right, guard.top + 28]],
+    [[down, guard.bottom], [down, tool.top]],
+    [[other.right, other.top + other.height / 2], [right, other.top + other.height / 2], [right, logo.top + logo.height * 0.527], [logo.right - 6, logo.top + logo.height * 0.527]],
+  ];
+
+  // Orange everywhere, black where the page itself is orange
+  const stop = (y, colour) => `<stop offset="${y / height}" stop-color="${colour}"/>`;
+  $('trail').innerHTML = `<linearGradient id="trail-ink" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${height}">
+    ${stop(0, '#ff5a1f')}${stop(share.top, '#ff5a1f')}${stop(share.top, '#1b0c05')}${stop(share.bottom, '#1b0c05')}${stop(share.bottom, '#ff5a1f')}</linearGradient>`;
+
+  let total = 0;
+  const samples = []; // how far along the wire each height on the page is
+  const lines = routes.map((points) => {
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', wire(points));
+    $('trail').append(path);
+    const length = path.getTotalLength();
+    for (let at = 0; at <= length; at += 10) {
+      const { x, y } = path.getPointAtLength(at);
+      samples.push({ at: total + at, x, y });
+    }
+    samples.push({ at: total + length, x: points.at(-1)[0], y: points.at(-1)[1] });
+    const start = total;
+    total += length;
+    path.style.strokeDasharray = `${length} ${length}`;
+    return { path, start, length };
+  });
+  const head = document.createElementNS(NS, 'circle');
+  head.setAttribute('r', 8);
+  head.setAttribute('fill', 'url(#trail-ink)');
+  $('trail').append(head);
+
+  const nodes = all('.three li').map((item) => {
+    const { left: x } = place(item);
+    return { item, at: samples.find((s) => Math.abs(s.y - line) < 1 && s.x >= x)?.at ?? 0 };
+  });
+  trail = { lines, samples, nodes, head, total };
+}
+
+let reached = 0; // how much of the wire is drawn
+let frame = 0;
+function follow() {
+  frame = 0;
+  if (!trail) return;
+  const { lines, samples, nodes, head, total } = trail;
+  const end = document.documentElement.scrollHeight - innerHeight;
+  const eye = scrollY + innerHeight * (0.6 + 0.4 * (scrollY / (end || 1)));
+  let target = total;
+  if (!calm) target = samples.findLast((s) => s.y <= eye)?.at ?? 0;
+
+  const gap = target - reached;
+  reached = calm || Math.abs(gap) < 1 ? target : reached + gap * 0.13;
+  for (const { path, start, length } of lines) {
+    path.style.strokeDashoffset = length - Math.min(length, Math.max(0, reached - start));
+  }
+  const tip = samples.findLast((s) => s.at <= reached) ?? samples[0];
+  const line = lines.findLast((l) => l.start <= reached) ?? lines[0];
+  const point = line.path.getPointAtLength(reached - line.start);
+  head.setAttribute('cx', point.x);
+  head.setAttribute('cy', point.y);
+  head.style.opacity = tip.at > 0 ? 1 : 0;
+  for (const { item, at } of nodes) item.classList.toggle('lit', reached >= at);
+  if (reached !== target) frame = requestAnimationFrame(follow);
+}
+const queueFollow = () => { frame ||= requestAnimationFrame(follow); };
+
+function layout() {
+  placeMarkers();
+  if (wide.matches) drawBuses();
+  drawTrail();
+  queueFollow();
+}
+new ResizeObserver(layout).observe(document.body);
+document.fonts?.ready.then(layout);
+addEventListener('scroll', queueFollow, { passive: true });
+layout();
+
+// ---- Things that happen once, when you reach them ----
+if (!calm) {
+  document.documentElement.classList.add('motion');
+  const watch = (elements, threshold, callback) => {
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        observer.unobserve(entry.target);
+        callback(entry.target);
+      }
+    }, { threshold });
+    elements.forEach((element) => observer.observe(element));
+  };
+  const seen = (element) => element.classList.add('seen');
+  watch(all('.intro, .share-text, .fit, .end, .way'), 0.25, seen);
+  watch(all('.window'), 0.35, seen);
+  if (!wide.matches) watch(all('.three li'), 0.5, (item) => item.classList.add('lit'));
+
+  // Start with the original data, then sweep the secrets away
+  showOriginal(true);
+  let touched = false;
+  $('guard-bar').addEventListener('click', () => { touched = true; });
+  watch([$('guard')], 0.7, () => setTimeout(() => { if (!touched) showOriginal(false); }, 900));
+}

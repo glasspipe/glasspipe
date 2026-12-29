@@ -97,13 +97,16 @@
       <div class="tabs" id="tabs" role="tablist" aria-label="Run views" hidden>
         <button type="button" role="tab" id="tab-timeline" aria-controls="view-timeline" aria-selected="true">Timeline</button>
         <button type="button" role="tab" id="tab-cost" aria-controls="view-cost" aria-selected="false" tabindex="-1">Cost</button>
+        <span class="underline" id="underline"></span>
       </div>
 
-      <div class="view" id="view-timeline" role="tabpanel" aria-labelledby="tab-timeline">
+      <div class="views">
+      <div class="view on" id="view-timeline" role="tabpanel" aria-labelledby="tab-timeline">
         <div>
           <div class="chart">
           <div class="ticks" aria-hidden="true"><span style="--s:0">0s</span><span style="--s:0.5">0.5s</span><span style="--s:1">1s</span><span style="--s:1.5">1.5s</span><span style="--s:2">2s</span></div>
           <div class="steps" id="steps">
+            <div class="pick" id="pick"></div>
             <button type="button" data-step="agent" aria-pressed="false" style="--s:0;--d:2.3"><span class="">research_agent</span><i class="agent"></i><b>2.3s</b></button>
             <button type="button" data-step="plan" aria-pressed="false" style="--s:0;--d:0.41"><span class="child">plan</span><i class="plan"></i><b>0.41s</b></button>
             <button type="button" data-step="search" aria-pressed="false" style="--s:0.41;--d:0.86"><span class="child">web_search</span><i class="search"></i><b>0.86s</b></button>
@@ -112,8 +115,9 @@
           </div>
           <p class="legend"><i class="plan"></i> AI call <i class="search"></i> Tool <i class="synthesize"></i> Slowest step</p>
         </div>
-        <div class="details" aria-live="polite">
-          <div class="detail" id="step-agent" hidden>
+        <svg class="link" id="link" fill="none" aria-hidden="true"><path/><circle r="7"/></svg>
+        <div class="details" id="details" aria-live="polite">
+          <div class="detail" id="step-agent">
             <h4>research_agent</h4>
             <p>The whole run</p>
             <dl><div><dt>Time</dt><dd>2.3s</dd></div><div><dt>Cost</dt><dd>1.2¢</dd></div></dl>
@@ -122,7 +126,7 @@
             <h5>Output</h5>
             <pre>"Observability tools record each step an agent takes…"</pre>
           </div>
-          <div class="detail" id="step-plan" hidden>
+          <div class="detail" id="step-plan">
             <h4>plan</h4>
             <p>AI call, gpt-4o</p>
             <dl><div><dt>Time</dt><dd>0.41s</dd></div><div><dt>Tokens</dt><dd>600</dd></div><div><dt>Cost</dt><dd>0.3¢</dd></div></dl>
@@ -133,7 +137,7 @@
 2. Survey tools
 3. Compare approaches</pre>
           </div>
-          <div class="detail" id="step-search" hidden>
+          <div class="detail" id="step-search">
             <h4>web_search</h4>
             <p>Tool</p>
             <dl><div><dt>Time</dt><dd>0.86s</dd></div></dl>
@@ -142,7 +146,7 @@
             <h5>Output</h5>
             <pre>["Langfuse", "LangSmith", "Helicone", "GlassPipe", "Arize Phoenix"]</pre>
           </div>
-          <div class="detail" id="step-synthesize">
+          <div class="detail on" id="step-synthesize">
             <h4>synthesize</h4>
             <p>AI call, gpt-4o</p>
             <dl><div><dt>Time</dt><dd>1.03s</dd></div><div><dt>Tokens</dt><dd>2,700</dd></div><div><dt>Cost</dt><dd>0.9¢</dd></div></dl>
@@ -154,7 +158,8 @@
         </div>
       </div>
 
-      <div class="view-cost" id="view-cost" role="tabpanel" aria-labelledby="tab-cost" hidden>
+      <div class="view view-cost" id="view-cost" role="tabpanel" aria-labelledby="tab-cost">
+        <div class="split" aria-hidden="true"><div class="plan">plan <b>25%</b></div><div class="synthesize">synthesize <b>75%</b></div></div>
         <table>
           <thead><tr><th>Step</th><th class="opt">Model</th><th>Tokens in</th><th>Tokens out</th><th class="opt">Time</th><th>Cost</th></tr></thead>
           <tbody>
@@ -163,6 +168,7 @@
           </tbody>
           <tfoot><tr><td>Total</td><td class="opt"></td><td>2,800</td><td>500</td><td class="opt"></td><td>1.2¢</td></tr></tfoot>
         </table>
+      </div>
       </div>
     </div>
   </div>
@@ -216,13 +222,17 @@
     <p>No tool catches everything, so always read the preview yourself.</p>
   </div>
   <div class="guard" id="guard">
-    <div class="guard-head"><h3 id="guard-title">In the shared link</h3><button type="button" id="guard-toggle" hidden>Show the original</button></div>
+    <div class="guard-bar" id="guard-bar" role="group" aria-label="Which version to show" hidden>
+      <span class="thumb"></span>
+      <button type="button" data-original="true" aria-pressed="false">On your computer</button>
+      <button type="button" data-original="false" aria-pressed="true">In the shared link</button>
+    </div>
     <div class="layers">
       <pre class="code raw" id="raw" aria-hidden="true">{
-  "customer": "ann@example.com",
-  "phone": "415-555-0132",
-  "card": "4242 4242 4242 4242",
-  "api_key": "sk-ant-93hf-example",
+  "customer": "<u>ann@example.com</u>",
+  "phone": "<u>415-555-0132</u>",
+  "card": "<u>4242 4242 4242 4242</u>",
+  "api_key": "<u>sk-ant-93hf-example</u>",
   "question": "Where is my refund?"
 }</pre>
       <pre class="code safe" id="safe">{
@@ -234,23 +244,41 @@
 }</pre>
       <div class="scan"></div>
     </div>
+    <p class="guard-foot" id="guard-foot" aria-live="polite">4 secrets hidden. Ready to share.</p>
   </div>
 </div></section>
 
-<section><div class="wrap">
+<section class="choose"><div class="wrap">
   <div class="intro">
     <h2>When to use GlassPipe, and when not to</h2>
     <p>GlassPipe isn't for everyone. It's made for people who want an answer quickly, without signing up for anything.</p>
   </div>
-  <table class="choose">
-    <thead><tr><th>What you need</th><th>Best choice</th></tr></thead>
-    <tbody>
-      <tr><td>Find out why an agent is slow, wrong or expensive</td><td><strong>GlassPipe</strong></td></tr>
-      <tr><td>Show someone a problem with one link, no account</td><td><strong>GlassPipe</strong></td></tr>
-      <tr><td>Learn how AI agents work on the inside</td><td><strong>GlassPipe</strong></td></tr>
-      <tr><td>Team accounts, alerts, live monitoring or SOC&nbsp;2</td><td><a href="https://langfuse.com">Langfuse</a> or <a href="https://www.langchain.com/langsmith">LangSmith</a></td></tr>
-    </tbody>
-  </table>
+  <div class="way">
+    <ul>
+      <li>Find out why an agent is slow, wrong or expensive</li>
+      <li>Show someone a problem with one link</li>
+      <li>Compare two runs of the same agent</li>
+      <li>Learn how AI agents work on the inside</li>
+    </ul>
+    <svg class="bus" fill="none" aria-hidden="true"></svg>
+    <div class="to" id="to-glasspipe">
+      <img src="/brand/logo-on-orange.svg" alt="" width="94" height="90">
+      <h3>Use GlassPipe</h3>
+      <p>Free, open source, no account.</p>
+    </div>
+  </div>
+  <div class="way other">
+    <ul>
+      <li>Team accounts and permissions</li>
+      <li>Alerts and live monitoring</li>
+      <li>Company security rules such as SOC&nbsp;2</li>
+    </ul>
+    <svg class="bus" fill="none" aria-hidden="true"></svg>
+    <div class="to" id="to-other">
+      <h3>Use <a href="https://langfuse.com">Langfuse</a> or <a href="https://www.langchain.com/langsmith">LangSmith</a></h3>
+      <p>They're built for bigger teams.</p>
+    </div>
+  </div>
 </div></section>
 
 <section id="questions"><div class="wrap fit">
@@ -267,8 +295,12 @@
 
 <footer>
   <div class="wrap end">
-    <h2>Install GlassPipe</h2>
-    <button class="install" type="button" data-copy="pip install glasspipe"><code>pip install glasspipe</code><span aria-live="polite">Copy</span></button>
+    <div>
+      <h2>Install GlassPipe</h2>
+      <p>One command, one line of code, and you can see what your agent did.</p>
+      <button class="install" type="button" data-copy="pip install glasspipe"><code>pip install glasspipe</code><span aria-live="polite">Copy</span></button>
+    </div>
+    <img id="end-logo" src="/brand/logo-on-dark.svg" alt="" width="314" height="300">
   </div>
   <div class="wrap foot">
     <p>Built by <a href="https://www.linkedin.com/in/yonatan-michelson">Jonathan</a>. Free and open source, MIT license.</p>
@@ -276,6 +308,7 @@
   </div>
 </footer>
 
+<svg class="trail" id="trail" fill="none" aria-hidden="true"></svg>
 <script src="/site.js" defer></script>
 </body>
 </html>
