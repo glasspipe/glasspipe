@@ -114,7 +114,7 @@ def _digest(html):
 
 def test_preview_shows_error_and_details_redacted(client, leaky_run):
     html = client.get(f"/share/preview/{leaky_run}").get_data(as_text=True)
-    assert "error message" in html and "details" in html
+    assert "<h4>Error</h4>" in html and "<h4>More details</h4>" in html
     assert FAKE_KEY not in html and "plainvalue" not in html
 
 

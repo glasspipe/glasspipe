@@ -2,20 +2,15 @@
 import hashlib
 import json
 import os
-import re as _re
-from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-
-from flask import Flask, abort, jsonify, render_template, request
+from flask import Flask, abort, make_response, render_template, request, url_for
 from markupsafe import Markup, escape
-from sqlalchemy import delete as sql_delete, func, select
+from sqlalchemy import delete as sql_delete
 
-from glasspipe._diff import diff_runs
-from glasspipe.instruments.anthropic_patch import _PRICING as _ANTHROPIC_PRICING, _normalize_model as _norm_anthropic
-from glasspipe.instruments.openai_patch import _PRICING as _OPENAI_PRICING, _normalize_model as _norm_openai
+from glasspipe import _dashboard_data as data
 from glasspipe.storage import Run, Span, get_session, init_db
 
 _HERE = Path(__file__).parent
@@ -25,6 +20,7 @@ app = Flask(
     template_folder=str(_HERE / "templates"),
     static_folder=str(_HERE / "static"),
 )
+app.jinja_env.trim_blocks = app.jinja_env.lstrip_blocks = True
 
 
 # ---------------------------------------------------------------------------
@@ -64,747 +60,248 @@ def _reject_other_sites():
 
 @app.after_request
 def _security_headers(response):
+    # Traces hold text from anywhere, so the page may only run its own scripts.
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; img-src 'self' data:; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src https://fonts.gstatic.com; frame-ancestors 'none'; base-uri 'none'"
+    )
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _safe_sub(a, b):
-    if a.tzinfo is not None and b.tzinfo is None:
-        b = b.replace(tzinfo=timezone.utc)
-    elif a.tzinfo is None and b.tzinfo is not None:
-        a = a.replace(tzinfo=timezone.utc)
-    return a - b
-
-
-def _estimate_cost(model, prompt_tokens, completion_tokens):
-    if not model:
-        return 0.0
-    inp, out = _OPENAI_PRICING.get(
-        model, _OPENAI_PRICING.get(_norm_openai(model), (0.0, 0.0))
-    )
-    if inp == 0.0 and out == 0.0:
-        inp, out = _ANTHROPIC_PRICING.get(
-            model, _ANTHROPIC_PRICING.get(_norm_anthropic(model), (0.0, 0.0))
-        )
-    if inp == 0.0 and out == 0.0:
-        return 0.0
-    return (prompt_tokens * inp + completion_tokens * out) / 1_000_000
-
-
-def _ms(delta) -> float:
-    return delta.total_seconds() * 1000
-
-
 # ---------------------------------------------------------------------------
-# Jinja filters
+# How values are written on the pages
 # ---------------------------------------------------------------------------
 
-@app.template_filter("format_cost")
-def format_cost_filter(value):
-    if not value or value == 0:
+@app.template_filter("duration")
+def format_duration(ms) -> str:
+    if ms < 1:
+        return "0ms" if ms <= 0 else "<1ms"
+    if ms < 100:
+        return f"{ms:.0f}ms"
+    if ms < 9_995:
+        return f"{ms / 1000:.2f}s"
+    if ms < 59_950:
+        return f"{ms / 1000:.1f}s"
+    minutes, seconds = divmod(round(ms / 1000), 60)
+    if minutes < 60:
+        return f"{minutes}m {seconds:02d}s"
+    return f"{minutes // 60}h {minutes % 60:02d}m"
+
+
+@app.template_filter("tick")
+def format_tick(ms) -> str:
+    if ms == 0:
+        return "0"
+    if ms < 1000:
+        return f"{ms:g}ms"
+    return f"{ms / 1000:g}s" if ms < 60_000 else f"{ms / 60_000:.3g}m"
+
+
+@app.template_filter("cost")
+def format_cost(value) -> str:
+    if value is None:
+        return "unknown"
+    if value == 0:
         return "$0"
-    if value >= 1.0:
-        s = f"{value:.6f}".rstrip("0")
-        if s.endswith("."):
-            s += "00"
-        elif len(s.split(".", 1)[1]) < 2:
-            s += "0" * (2 - len(s.split(".", 1)[1]))
-        return "$" + s
+    if value >= 0.995:
+        return f"${value:,.2f}"
     cents = value * 100
-    if cents < 0.001:
-        return "< 0.001¢"
-    s = f"{cents:.6f}".rstrip("0").rstrip(".")
-    return s + "¢"
+    if cents >= 10:
+        return f"{cents:.0f}¢"
+    if cents >= 1:
+        return f"{cents:.1f}¢"
+    return f"{cents:.2f}¢" if cents >= 0.01 else "<0.01¢"
 
 
-@app.template_filter("commaify")
-def commaify_filter(value):
-    return f"{int(value):,}"
+@app.template_filter("when")
+def format_when(moment, style="time") -> str:
+    local = data.as_utc(moment).astimezone()
+    if style == "full":
+        return f"{local.day} {local:%B %Y, %H:%M:%S}"
+    return f"{local:%H:%M:%S}"
 
 
-def _display_name(name: str, kind: str, metadata: dict | None = None) -> str:
-    if kind == "llm":
-        model = None
-        if metadata:
-            model = metadata.get("model")
-        if "openai" in name:
-            provider = "OpenAI"
-        elif "anthropic" in name:
-            provider = "Anthropic"
-        else:
-            provider = None
-        parts = ["LLM Call"]
-        if provider:
-            parts.append(provider)
-        elif model:
-            parts.append(model)
-        return " · ".join(parts)
-    if kind == "tool":
-        return name.replace("_", " ").title()
-    return name
-
-
-@app.template_filter("display_name")
-def display_name_filter(name, kind=None, metadata=None):
-    if kind is None:
-        return name
-    return _display_name(name, kind, metadata)
+@app.template_filter("pretty")
+def pretty(value) -> str:
+    return json.dumps(value, indent=2, ensure_ascii=False)
 
 
 @app.template_filter("redacted_json")
-def redacted_json_filter(obj) -> Markup:
-    """Render a (post-redact) Python object as indented JSON with [REDACTED]
-    values highlighted in orange. Safe for use inside <pre> tags."""
-    if obj is None:
-        return Markup('<span class="dimmed">null</span>')
-    raw = json.dumps(obj, indent=2)
-    safe = str(escape(raw))
-    # Match [REDACTED] (old format) and [REDACTED:type] (new format)
-    safe = _re.sub(
-        r'(?:&quot;|&#34;)(\[REDACTED(?::[a-z_]+)?\])(?:&quot;|&#34;)',
-        lambda m: f'<span class="redacted">{m.group(1)}</span>',
-        safe,
-    )
-    return Markup(safe)
+def redacted_json(value) -> Markup:
+    """Indented JSON with every hidden secret highlighted."""
+    return Markup(re.sub(r"\[REDACTED(?::[a-z_]+)?\]", r"<mark>\g<0></mark>", str(escape(pretty(value)))))
 
 
-# ---------------------------------------------------------------------------
-# DNA + Fingerprint helpers
-# ---------------------------------------------------------------------------
-
-_DNA_KIND_MAP = {
-    "llm": "kind-llm",
-    "tool": "kind-tool",
-    "agent": "kind-agent",
-    "custom": "kind-custom",
-}
-_DNA_MAX_BLOCKS = 20
-
-
-def build_dna(spans):
-    blocks = []
-    for s in spans[:_DNA_MAX_BLOCKS - 1]:
-        blocks.append({"kind": _DNA_KIND_MAP.get(s["kind"], "kind-other")})
-    remaining = len(spans) - (_DNA_MAX_BLOCKS - 1)
-    if remaining > 0:
-        blocks.append({"kind": "overflow", "count": remaining + 1})
-    return blocks
-
-
-def build_fingerprint(run_name, spans):
-    sig = run_name + "|" + ",".join(f"{s['kind']}:{s['name']}" for s in spans)
-    digest = hashlib.md5(sig.encode()).hexdigest()
-    bits = bin(int(digest[:7], 16))[2:].zfill(25)
-    grid = [b == "1" for b in bits[:25]]
-    return grid, digest[:6]
-
-
-# ---------------------------------------------------------------------------
-# Context window limits
-# ---------------------------------------------------------------------------
-
-CONTEXT_LIMITS = {
-    "gpt-4o": 128_000,
-    "gpt-4o-mini": 128_000,
-    "gpt-4-turbo": 128_000,
-    "gpt-4": 8_192,
-    "gpt-3.5-turbo": 16_385,
-    "gpt-4.1": 128_000,
-    "gpt-4.1-mini": 128_000,
-    "gpt-4.1-nano": 128_000,
-    "o3-mini": 128_000,
-    "o4-mini": 128_000,
-    "claude-opus-4": 200_000,
-    "claude-sonnet-4": 200_000,
-    "claude-haiku-4": 200_000,
-    "claude-opus-4-5": 200_000,
-    "claude-sonnet-4-5": 200_000,
-    "claude-haiku-4-5": 200_000,
-}
-
-
-def get_context_limit(model_name: str) -> int | None:
-    if not model_name:
+@app.template_filter("messages")
+def as_messages(value) -> list[dict] | None:
+    """A conversation as a list of {role, text}, or None if this isn't one."""
+    if isinstance(value, dict) and "messages" in value:
+        value = value["messages"]
+    if not isinstance(value, list) or not value:
         return None
-    key = model_name.lower()
-    key = key.split("-202")[0]
-    return CONTEXT_LIMITS.get(key)
+    result = []
+    for message in value:
+        if not isinstance(message, dict) or not isinstance(message.get("role"), str):
+            return None
+        content = message.get("content")
+        extra = {k: v for k, v in message.items() if k not in ("role", "content") and v}
+        blocks = content if isinstance(content, list) else [content]
+        text = "\n\n".join(
+            block if isinstance(block, str)
+            else block["text"] if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str)
+            else pretty(block)
+            for block in blocks if block is not None
+        )
+        if extra:
+            text = f"{text}\n{pretty(extra)}".strip()
+        result.append({"role": message["role"], "text": text})
+    return result
+
+
+KIND_NAMES = {"llm": "AI call", "tool": "Tool", "agent": "Agent", "custom": "Step"}
+app.jinja_env.globals["KIND_NAMES"] = KIND_NAMES
 
 
 # ---------------------------------------------------------------------------
-# Oh-shit detector
+# Pages
 # ---------------------------------------------------------------------------
 
-def check_anomalies(run_id: str) -> list[dict]:
-    try:
-        now = _utcnow()
-        with get_session() as session:
-            run = session.get(Run, run_id)
-            if run is None or run.status != "running":
-                return []
-
-            spans = session.execute(
-                select(Span)
-                .where(Span.run_id == run_id)
-                .order_by(Span.started_at)
-            ).scalars().all()
-
-            anomalies = []
-
-            # CHECK 1 — Repeated tool call
-            tool_names = [sp.name for sp in spans if sp.kind == "tool" and sp.status == "ok"]
-            if tool_names:
-                best_name = None
-                best_count = 0
-                cur_name = tool_names[0]
-                cur_count = 1
-                for n in tool_names[1:]:
-                    if n == cur_name:
-                        cur_count += 1
-                    else:
-                        if cur_count > best_count:
-                            best_count = cur_count
-                            best_name = cur_name
-                        cur_name = n
-                        cur_count = 1
-                if cur_count > best_count:
-                    best_count = cur_count
-                    best_name = cur_name
-                if best_count >= 5:
-                    anomalies.append({
-                        "code": "LOOP_SUSPECTED",
-                        "message": f"'{best_name}' called {best_count}\u00d7 in a row \u2014 possible loop",
-                        "severity": "danger",
-                    })
-
-            # CHECK 2 — Cost spike
-            total_cost = 0.0
-            for sp in spans:
-                if sp.metadata_json and sp.status == "ok":
-                    meta = _safe_parse_meta(sp.metadata_json)
-                    if meta:
-                        cost = meta.get("cost_usd")
-                        if cost is not None:
-                            try:
-                                total_cost += float(cost)
-                            except (TypeError, ValueError):
-                                pass
-            threshold = float(os.environ.get("GLASSPIPE_COST_ALERT_USD", "0.50"))
-            if total_cost > threshold:
-                anomalies.append({
-                    "code": "COST_SPIKE",
-                    "message": f"run cost ${total_cost:.3f} \u2014 threshold ${threshold:.2f}",
-                    "severity": "warn",
-                })
-
-            # CHECK 3 — Step count spike
-            completed_count = sum(1 for sp in spans if sp.status == "ok")
-            if completed_count > 10:
-                past_ids = session.execute(
-                    select(Run.id)
-                    .where(Run.name == run.name)
-                    .where(Run.status == "ok")
-                    .where(Run.id != run_id)
-                    .order_by(Run.started_at.desc())
-                    .limit(20)
-                ).scalars().all()
-                if past_ids:
-                    count_rows = session.execute(
-                        select(Span.run_id, func.count().label("n"))
-                        .where(Span.run_id.in_(past_ids))
-                        .where(Span.status == "ok")
-                        .group_by(Span.run_id)
-                    ).all()
-                    span_counts = [r.n for r in count_rows]
-                    if span_counts:
-                        avg = sum(span_counts) / len(span_counts)
-                        if completed_count > avg * 2.5:
-                            anomalies.append({
-                                "code": "STEP_COUNT",
-                                "message": f"{completed_count} steps \u2014 {avg:.0f} is normal for this agent",
-                                "severity": "warn",
-                            })
-
-            # CHECK 4 — Long running
-            if run.started_at:
-                elapsed = _safe_sub(now, run.started_at)
-                minutes = elapsed.total_seconds() / 60.0
-                if minutes > 5:
-                    anomalies.append({
-                        "code": "LONG_RUNNING",
-                        "message": f"running for {minutes:.0f} min \u2014 agents usually finish faster",
-                        "severity": "warn",
-                    })
-
-            return anomalies
-    except Exception:
-        return []
+def _wants_part() -> bool:
+    """htmx asks for a part of the page, except when it restores one for Back."""
+    return "HX-Request" in request.headers and "HX-History-Restore-Request" not in request.headers
 
 
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
-
-def _build_run_data(runs, now=None):
-    if now is None:
-        now = _utcnow()
-    local_now = datetime.now()
-    today = local_now.date()
-    yesterday = today - timedelta(days=1)
-    week_ago = today - timedelta(days=7)
-    run_ids = [r.id for r in runs]
-    counts: dict[str, int] = {}
-    costs: dict[str, float] = {}
-    if run_ids:
-        with get_session() as session:
-            rows = session.execute(
-                select(Span.run_id, func.count().label("n"))
-                .where(Span.run_id.in_(run_ids))
-                .group_by(Span.run_id)
-            ).all()
-            counts = {row.run_id: row.n for row in rows}
-
-            cost_rows = session.execute(
-                select(Span.run_id, Span.metadata_json)
-                .where(Span.run_id.in_(run_ids))
-                .where(Span.kind == "llm")
-                .where(Span.status == "ok")
-            ).all()
-            run_costs: dict[str, float] = defaultdict(float)
-            for cr in cost_rows:
-                meta = _safe_parse_meta(cr.metadata_json)
-                if meta:
-                    c = meta.get("cost_usd")
-                    if c is not None:
-                        try:
-                            run_costs[cr.run_id] += float(c)
-                        except (TypeError, ValueError):
-                            pass
-            costs = dict(run_costs)
-    run_data = []
-    for run in runs:
-        start = run.started_at
-        end = run.ended_at or now
-        if start.tzinfo is not None:
-            run_date = start.astimezone().date()
-        else:
-            run_date = start.date()
-        if run_date == today:
-            date_label = "today"
-            date_sort = 0
-        elif run_date == yesterday:
-            date_label = "yesterday"
-            date_sort = 1
-        elif run_date >= week_ago:
-            date_label = "this week"
-            date_sort = 2
-        else:
-            date_label = run_date.strftime("%b %d, %Y")
-            date_sort = 3
-        run_cost = costs.get(run.id, 0.0) if run.status != "running" else None
-        run_data.append({
-            "id": run.id,
-            "name": run.name,
-            "agent_version": run.agent_version,
-            "started_at": run.started_at,
-            "duration_ms": round(_ms(_safe_sub(end, start))),
-            "span_count": counts.get(run.id, 0),
-            "status": run.status,
-            "date_label": date_label,
-            "date_sort": date_sort,
-            "cost_usd": run_cost,
-        })
-    return run_data
+def _run_or_404(session, run_id: str) -> Run:
+    run = session.get(Run, run_id)
+    if run is None:
+        abort(404)
+    return run
 
 
-def _load_run_list(version_filter=None):
-    """Load the most recent runs (optionally filtered by agent version) with
-    span counts, costs, and DNA strips — everything the run list needs."""
-    with get_session() as session:
-        query = select(Run).order_by(Run.started_at.desc()).limit(20)
-        if version_filter:
-            query = query.where(Run.agent_version == version_filter)
-        runs = session.execute(query).scalars().all()
-
-        run_ids = [r.id for r in runs]
-        spans_rows = []
-        if run_ids:
-            spans_rows = session.execute(
-                select(Span.run_id, Span.kind, Span.name, Span.started_at)
-                .where(Span.run_id.in_(run_ids))
-                .order_by(Span.started_at)
-            ).all()
-
-        versions = session.execute(
-            select(Run.agent_version)
-            .where(Run.agent_version.is_not(None))
-            .distinct()
-        ).scalars().all()
-
-    spans_by_run = defaultdict(list)
-    for row in spans_rows:
-        spans_by_run[row.run_id].append({"kind": row.kind, "name": row.name})
-
-    run_data = _build_run_data(runs)
-    for rd in run_data:
-        rd["dna"] = build_dna(spans_by_run.get(rd["id"], []))
-
-    return run_data, sorted(versions)
+def _run_list():
+    """The run list for the filters in the address."""
+    filters = {
+        "q": request.args.get("q", "").strip(),
+        "status": request.args.get("status", ""),
+        "version": request.args.get("version", ""),
+    }
+    show = min(max(request.args.get("show", data.PAGE_SIZE, type=int), 1), 2000)
+    runs = data.load_runs(filters["q"], filters["status"], filters["version"], show)
+    filters = {k: v for k, v in filters.items() if v}
+    context = {
+        **runs, "filters": filters,
+        "here": url_for("index", **filters, **({"show": show} if show != data.PAGE_SIZE else {})),
+        "older": url_for("index", **filters, show=show + data.PAGE_SIZE),
+    }
+    part = render_template("_runs.html", **context)
+    return context, part, hashlib.sha256(part.encode()).hexdigest()[:16]
 
 
 @app.route("/")
 def index():
     init_db()
-    version_filter = request.args.get("version")
-    run_data, versions = _load_run_list(version_filter)
-
-    # HTMX polling only needs the runs container, not the whole page.
-    if request.headers.get("HX-Request"):
-        return render_template(
-            "_runs_container.html", runs=run_data, current_version=version_filter
-        )
-    return render_template(
-        "index.html", runs=run_data, versions=versions, current_version=version_filter
-    )
-
-
-def _safe_parse_meta(s):
-    if not s:
-        return None
-    try:
-        return json.loads(s)
-    except Exception:
-        return None
+    context, part, seen = _run_list()
+    if _wants_part():
+        # The page asks every few seconds. No answer means nothing changed.
+        if request.headers.get("X-Seen") == seen:
+            return "", 204
+        response = make_response(part)
+    else:
+        response = make_response(render_template("index.html", part=Markup(part), seen=seen, **context))
+    response.headers["X-Seen"] = seen
+    return response
 
 
 @app.route("/run/<run_id>")
 def run_detail(run_id):
     with get_session() as session:
-        run = session.get(Run, run_id)
-        if run is None:
-            abort(404)
+        run = _run_or_404(session, run_id)
+        steps, total = data.load_steps(session, run)
+        first = data.mark_steps(steps, run.status != "running")
+        picked = request.args.get("step") or first or "run"
+        details = _step_context(session, picked) if picked != "run" else None
+        if details is None or details["span"].run_id != run.id:
+            picked, details = "run", {"run": run, "metadata": data.parse_object(run.metadata_json)}
 
-        spans = session.execute(
-            select(Span)
-            .where(Span.run_id == run_id)
-            .order_by(Span.started_at)
-        ).scalars().all()
-
-        now = _utcnow()
-        run_end = run.ended_at or now
-        run_duration_ms = max(_ms(_safe_sub(run_end, run.started_at)), 1.0)
-
-        span_name_by_id = {sp.id: sp.name for sp in spans}
-
-        fp_spans = [{"kind": sp.kind, "name": sp.name} for sp in spans]
-        fingerprint, fp_hash = build_fingerprint(run.name, fp_spans)
-
-        llm_count = 0
-        total_tokens = 0
-        total_cost_usd = 0.0
-        cost_rows = []
-
-        span_data = []
-        for sp in spans:
-            sp_end = sp.ended_at or now
-            sp_dur = max(_ms(_safe_sub(sp_end, sp.started_at)), 0.0)
-            offset = max(_ms(_safe_sub(sp.started_at, run.started_at)), 0.0)
-
-            start_pct = min(offset / run_duration_ms * 100, 99.0)
-            width_pct = max(sp_dur / run_duration_ms * 100, 0.5)
-            width_pct = min(width_pct, 100.0 - start_pct)
-
-            meta = _safe_parse_meta(sp.metadata_json)
-
-            span_data.append({
-                "id": sp.id,
-                "name": sp.name,
-                "display_name": _display_name(sp.name, sp.kind, meta),
-                "kind": sp.kind,
-                "status": sp.status,
-                "duration_ms": round(sp_dur, 1),
-                "offset_ms": round(offset, 1),
-                "end_ms": round(offset + sp_dur, 1),
-                "start_pct": round(start_pct, 3),
-                "width_pct": round(width_pct, 3),
-                "metadata": meta,
-            })
-
-            if sp.kind == "llm":
-                llm_count += 1
-                prompt_tokens = 0
-                completion_tokens = 0
-                cost_usd = 0.0
-                model = None
-                if meta:
-                    model = meta.get("model")
-                    prompt_tokens = meta.get("prompt_tokens", 0) or 0
-                    completion_tokens = meta.get("completion_tokens", 0) or 0
-                    cost_usd = meta.get("cost_usd", 0.0) or 0.0
-                    if cost_usd == 0.0 and model and (prompt_tokens or completion_tokens):
-                        cost_usd = _estimate_cost(model, prompt_tokens, completion_tokens)
-                total_tokens += prompt_tokens + completion_tokens
-                total_cost_usd += cost_usd
-                parent_name = span_name_by_id.get(sp.parent_span_id, "")
-                cost_rows.append({
-                    "name": sp.name,
-                    "display_name": _display_name(sp.name, sp.kind, meta),
-                    "parent_name": parent_name,
-                    "model": model or "—",
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "duration_ms": round(sp_dur, 1),
-                    "cost_usd": cost_usd,
-                })
-
-        cost_rows.sort(key=lambda r: r["cost_usd"], reverse=True)
-
-        span_count = len(span_data)
-
-    return render_template(
-        "run_detail.html",
-        run=run,
-        spans=span_data,
-        run_duration_ms=round(run_duration_ms),
-        llm_count=llm_count,
-        total_tokens=total_tokens,
-        total_cost_usd=total_cost_usd,
-        span_count=span_count,
-        cost_rows=cost_rows,
-        fingerprint=fingerprint,
-        fp_hash=fp_hash,
-    )
+        usages = [s["usage"] for s in steps if s["usage"]]
+        names = {s["id"]: s["name"] for s in steps}
+        return render_template(
+            "run_detail.html",
+            run=run, steps=steps, total_ms=total, ticks=data.axis_ticks(total),
+            usage=data.total_usage(usages), names=names, picked=picked,
+            calls=sorted((s for s in steps if s["usage"]), key=lambda s: -(s["usage"]["cost"] or 0)),
+            kinds=[k for k in ("llm", "tool", "agent", "custom") if any(s["kind"] == k for s in steps)],
+            warnings=data.check_anomalies(run_id) if run.status == "running" else [],
+            details=details,
+        )
 
 
-@app.route("/compare")
-def compare():
-    a_id = request.args.get("a")
-    b_id = request.args.get("b")
-
-    if not a_id or not b_id:
-        return render_template("compare.html", error="Pick two runs from the run list to compare."), 400
-
-    if a_id == b_id:
-        return render_template("compare.html", error="Pick two different runs to compare."), 400
-
+@app.route("/run/<run_id>/about")
+def run_about(run_id):
     with get_session() as session:
-        run_a = session.get(Run, a_id)
-        run_b = session.get(Run, b_id)
+        run = _run_or_404(session, run_id)
+        return render_template("_step.html", run=run, metadata=data.parse_object(run.metadata_json))
 
-        if run_a is None or run_b is None:
-            missing = a_id if run_a is None else b_id
-            return render_template("compare.html", error=f"Run {missing} not found."), 404
 
-        spans_a = session.execute(
-            select(Span).where(Span.run_id == a_id).order_by(Span.started_at)
-        ).scalars().all()
-
-        spans_b = session.execute(
-            select(Span).where(Span.run_id == b_id).order_by(Span.started_at)
-        ).scalars().all()
-
-        now = _utcnow()
-        dur_a = max(_ms(_safe_sub(run_a.ended_at or now, run_a.started_at)), 1.0)
-        dur_b = max(_ms(_safe_sub(run_b.ended_at or now, run_b.started_at)), 1.0)
-
-        result = diff_runs(spans_a, spans_b, dur_a, dur_b)
-
-        max_dur = max(dur_a, dur_b)
-
-        def _waterfall_data(diff_spans, run, run_dur):
-            now_l = _utcnow()
-            run_start = run.started_at
-            data = []
-            for ds in diff_spans:
-                sp = ds.span
-                sp_end = sp.ended_at or now_l
-                sp_dur = max(_ms(_safe_sub(sp_end, sp.started_at)), 0.0)
-                offset = max(_ms(_safe_sub(sp.started_at, run_start)), 0.0)
-
-                start_pct = min(offset / max_dur * 100, 99.0)
-                width_pct = max(sp_dur / max_dur * 100, 0.5)
-                width_pct = min(width_pct, 100.0 - start_pct)
-
-                data.append({
-                    "id": sp.id,
-                    "name": sp.name,
-                    "kind": sp.kind,
-                    "status": sp.status,
-                    "duration_ms": round(sp_dur, 1),
-                    "start_pct": round(start_pct, 3),
-                    "width_pct": round(width_pct, 3),
-                    "diff_status": ds.diff_status,
-                    "depth": ds.depth,
-                })
-            return data
-
-        waterfall_a = _waterfall_data(result.spans_a, run_a, dur_a)
-        waterfall_b = _waterfall_data(result.spans_b, run_b, dur_b)
-
-    dur_delta_pct = None
-    if dur_a > 0:
-        dur_delta_pct = round((dur_b - dur_a) / dur_a * 100, 1)
-
-    return render_template(
-        "compare.html",
-        run_a=run_a,
-        run_b=run_b,
-        waterfall_a=waterfall_a,
-        waterfall_b=waterfall_b,
-        result=result,
-        max_duration_ms=round(max_dur),
-        dur_delta_pct=dur_delta_pct,
-    )
+def _step_context(session, span_id: str) -> dict | None:
+    span = session.get(Span, span_id)
+    if span is None:
+        return None
+    run = session.get(Run, span.run_id)
+    metadata = data.parse_object(span.metadata_json)
+    usage = data.step_usage(metadata) if span.kind == "llm" else None
+    shown = {"model", "prompt_tokens", "completion_tokens", "cost_usd", "latency_ms"} if usage else set()
+    return {
+        "span": span,
+        "duration_ms": data.ms_between(span.started_at, span.ended_at) if span.ended_at else None,
+        "start_ms": data.ms_between(run.started_at, span.started_at) if run else 0,
+        "input": data.parse_json(span.input_json),
+        "output": data.parse_json(span.output_json),
+        "metadata": {k: v for k, v in metadata.items() if k not in shown and v is not None},
+        "usage": usage,
+        "context": data.context_use(usage) if usage else None,
+    }
 
 
 @app.route("/span/<span_id>")
 def span_detail(span_id):
     with get_session() as session:
-        sp = session.get(Span, span_id)
-        if sp is None:
-            abort(404)
-
-        def _safe_parse(s):
-            if not s:
-                return None
-            try:
-                return json.loads(s)
-            except Exception:
-                return s
-
-        input_data = _safe_parse(sp.input_json)
-        output_data = _safe_parse(sp.output_json)
-        metadata = _safe_parse(sp.metadata_json)
-
-    def _fmt_dur(ms):
-        if ms < 1000:
-            return f"{round(ms)}ms"
-        return f"{round(ms / 1000, 1)}s"
-
-    duration_ms = 0.0
-    if sp.ended_at and sp.started_at:
-        duration_ms = (sp.ended_at - sp.started_at).total_seconds() * 1000
-
-    insight = None
-    if sp.status == "error":
-        insight = f"This step failed after {_fmt_dur(duration_ms)}. See the output below for the error details."
-    elif sp.kind == "llm" and metadata:
-        model = metadata.get("model", "LLM")
-        prompt_tokens = metadata.get("prompt_tokens") or 0
-        completion_tokens = metadata.get("completion_tokens") or 0
-        cost_usd = metadata.get("cost_usd") or 0
-        if cost_usd == 0 and (prompt_tokens or completion_tokens):
-            cost_usd = _estimate_cost(model, prompt_tokens, completion_tokens)
-        dur_str = _fmt_dur(duration_ms)
-
-        if duration_ms > 3000 and prompt_tokens > 100:
-            insight = f"{model} took {dur_str} — slower than usual. Large prompt ({prompt_tokens} tokens) may be the cause."
-        elif prompt_tokens > 0 or completion_tokens > 0:
-            cost_str = format_cost_filter(cost_usd)
-            insight = f"{model} took {dur_str} to process {prompt_tokens} tokens and generate {completion_tokens} tokens, costing {cost_str}."
-        else:
-            insight = f"{model} took {dur_str}."
-    elif sp.kind == "llm":
-        insight = f"LLM call took {_fmt_dur(duration_ms)}."
-    elif sp.kind in ("tool", "custom"):
-        dname = _display_name(sp.name, sp.kind, metadata)
-        insight = f"{dname} completed in {_fmt_dur(duration_ms)}."
-    elif sp.kind == "agent":
-        dname = _display_name(sp.name, sp.kind, metadata)
-        insight = f"{dname} ran for {_fmt_dur(duration_ms)}."
-    else:
-        dname = _display_name(sp.name, sp.kind, metadata)
-        insight = f"{dname} completed in {_fmt_dur(duration_ms)}."
-
-    context_gauge = None
-    if sp.kind == "llm" and metadata:
-        model = metadata.get("model")
-        prompt_tokens = metadata.get("prompt_tokens") or 0
-        if model and prompt_tokens:
-            limit = get_context_limit(model)
-            if limit:
-                pct = min(prompt_tokens / limit * 100, 100.0)
-                level = "danger" if pct > 85 else ("warn" if pct > 60 else "ok")
-                context_gauge = {
-                    "pct": round(pct, 1),
-                    "tokens": prompt_tokens,
-                    "limit": limit,
-                    "level": level,
-                }
-            else:
-                context_gauge = {"unknown": model}
-
-    return render_template(
-        "span_detail.html",
-        span=sp,
-        input_data=input_data,
-        output_data=output_data,
-        metadata=metadata,
-        insight=insight,
-        context_gauge=context_gauge,
-    )
+        context = _step_context(session, span_id)
+    if context is None:
+        abort(404)
+    return render_template("_step.html", **context)
 
 
-@app.get("/run-cost/<run_id>")
-def run_cost_route(run_id):
+@app.route("/compare")
+def compare():
+    ids = [request.args.get("a"), request.args.get("b")]
+    if not all(ids):
+        return render_template("compare.html", error="Pick two runs in the list to compare them."), 400
+    if ids[0] == ids[1]:
+        return render_template("compare.html", error="Pick two different runs to compare."), 400
+
     with get_session() as session:
-        run = session.get(Run, run_id)
-        if run is None:
-            abort(404)
-        is_running = run.status == "running"
-        cost_rows = session.execute(
-            select(Span.metadata_json)
-            .where(Span.run_id == run_id)
-            .where(Span.kind == "llm")
-            .where(Span.status == "ok")
-        ).all()
-        total = 0.0
-        for cr in cost_rows:
-            meta = _safe_parse_meta(cr[0]) if cr[0] else None
-            if meta:
-                c = meta.get("cost_usd")
-                if c is not None:
-                    try:
-                        total += float(c)
-                    except (TypeError, ValueError):
-                        pass
-    formatted = format_cost_filter(total)
-    if is_running:
-        # "every 4s" only — a "load" trigger here would re-fire on every swap
-        # and turn the ticker into a request loop.
-        return f'<span class="gp-live-cost" id="cost-{run_id}" hx-get="/run-cost/{run_id}" hx-trigger="every 4s" hx-swap="outerHTML"><span class="gp-cost-dot"></span>{formatted}</span>'
-    return f'<span class="gp-live-cost">{formatted}</span>'
+        sides = []
+        for run_id in ids:
+            run = session.get(Run, run_id)
+            if run is None:
+                return render_template("compare.html", error="One of these runs has been deleted."), 404
+            steps, total = data.load_steps(session, run)
+            usage = data.total_usage([s["usage"] for s in steps if s["usage"]])
+            sides.append({"run": run, "steps": steps, "total_ms": total, "usage": usage})
+        a, b = sides
+        return render_template("compare.html", a=a, b=b, pairs=data.compare_steps(a["steps"], b["steps"]))
 
 
-@app.get("/anomalies/<run_id>")
-def anomalies_route(run_id):
-    with get_session() as session:
-        run = session.get(Run, run_id)
-        if run is None or run.status != "running":
-            return jsonify([])
-    detected = check_anomalies(run_id)
-    if not detected:
-        return jsonify([])
-    return jsonify(detected)
-
-
-@app.get("/anomalies-banner/<run_id>")
-def anomalies_banner_route(run_id):
-    with get_session() as session:
-        run = session.get(Run, run_id)
-        if run is None or run.status != "running":
-            return ""
-    detected = check_anomalies(run_id)
-    if not detected:
-        return ""
-    return render_template("_anomaly_banner.html", anomalies=detected)
-
+# ---------------------------------------------------------------------------
+# Sharing
+# ---------------------------------------------------------------------------
 
 @app.get("/share/preview/<run_id>")
 def share_preview(run_id):
@@ -812,8 +309,7 @@ def share_preview(run_id):
     from glasspipe.share import ShareError, prepare_share
 
     with get_session() as session:
-        if session.get(Run, run_id) is None:
-            abort(404)
+        _run_or_404(session, run_id)
 
     try:
         payload, digest = prepare_share(run_id)
@@ -830,47 +326,35 @@ def share_preview(run_id):
     )
 
 
-@app.get("/share/cancel")
-def share_cancel():
-    return ""
-
-
 @app.post("/share/confirm/<run_id>")
 def share_confirm(run_id):
-    from glasspipe.share import share_run, ShareError
+    from glasspipe.share import ShareError, share_run
 
     digest = request.form.get("digest")
     if not digest:
-        return render_template(
-            "share_error.html", error="Review the run before sharing it."
-        ), 400
+        return render_template("share_error.html", error="Review the run before sharing it."), 400
 
     try:
         result = share_run(run_id, reviewed_digest=digest)
-        return render_template(
-            "share_success.html",
-            url=result["url"],
-            delete_token=result.get("delete_token"),
-        )
     except ShareError as exc:
         return render_template("share_error.html", error=str(exc))
+    return render_template(
+        "share_success.html", url=result["url"], delete_token=result.get("delete_token")
+    )
 
+
+# ---------------------------------------------------------------------------
+# Deleting
+# ---------------------------------------------------------------------------
 
 @app.delete("/runs/<run_id>")
 def delete_run(run_id):
     with get_session() as session:
-        run = session.get(Run, run_id)
-        if run is None:
-            abort(404)
+        run = _run_or_404(session, run_id)
         session.execute(sql_delete(Span).where(Span.run_id == run_id))
         session.delete(run)
         session.commit()
-
-    version_filter = request.args.get("version")
-    run_data, _ = _load_run_list(version_filter)
-    return render_template(
-        "_runs_container.html", runs=run_data, current_version=version_filter
-    )
+    return _run_list()[1]
 
 
 @app.post("/runs/clear")
@@ -879,4 +363,4 @@ def clear_runs():
         session.execute(sql_delete(Span))
         session.execute(sql_delete(Run))
         session.commit()
-    return render_template("_runs_container.html", runs=[], current_version=None)
+    return _run_list()[1]

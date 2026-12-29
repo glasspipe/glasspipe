@@ -48,15 +48,20 @@ def _research_agent_impl(topic: str, thorough: bool) -> str:
         s.record(input={"query": topic}, output={"results": results})
 
     sources = results[:3] if thorough else results[:1]
-    for r in sources:
-        with span("fetch_page", kind="tool") as s:
-            time.sleep(0.06)
-            s.record(input={"url": r["url"]}, output={"chars": 18432, "title": r["title"]})
+    with span("read_sources", kind="custom") as reading:
+        for r in sources:
+            with span("fetch_page", kind="tool") as s:
+                time.sleep(0.06)
+                s.record(input={"url": r["url"]}, output={"chars": 18432, "title": r["title"]})
+        reading.record(input={"pages": len(sources)}, output={"read": len(sources)})
 
     _llm(
         "synthesize", "gpt-4o", 2210 if thorough else 910, 240,
         _GPT4O_IN, _GPT4O_OUT,
-        {"topic": topic, "sources": [r["url"] for r in sources]},
+        {"messages": [
+            {"role": "system", "content": "Combine the findings into a short, sourced brief."},
+            {"role": "user", "content": f"Topic: {topic}\nSources: " + ", ".join(r["url"] for r in sources)},
+        ]},
         "Agent observability has consolidated around trace-first workflows…",
         sleep=0.28 if thorough else 0.16,
     )

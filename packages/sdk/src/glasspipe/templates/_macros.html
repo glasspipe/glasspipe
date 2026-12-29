@@ -1,0 +1,37 @@
+{% macro status(value) %}
+{% set word = {'ok': 'ok', 'error': 'failed'}.get(value, 'running') %}
+<span class="status {{ word }}">{{ word }}</span>
+{%- endmacro %}
+
+{% macro totals(usage, ms, steps) %}
+<dl class="totals">
+  <div><dt>Time</dt><dd>{{ ms | duration }}</dd></div>
+  <div><dt>Steps</dt><dd>{{ steps }}</dd></div>
+  {% if usage.calls %}
+  <div><dt>AI calls</dt><dd>{{ usage.calls }}</dd></div>
+  {% if usage.tokens or usage.cost %}
+  <div><dt>Tokens</dt><dd>{{ '{:,}'.format(usage.tokens) }}</dd></div>
+  <div><dt>Cost</dt><dd>{{ usage.cost | cost }}{% if usage.unpriced and usage.cost %}<span title="Some prices are not known">+</span>{% endif %}</dd></div>
+  {% endif %}
+  {% endif %}
+</dl>
+{%- endmacro %}
+
+{% macro block(label, value) %}
+{% if value is not none %}
+{% set talk = value | messages %}
+{% set text = value if value is string else (value.text if value is mapping and value | length == 1 and value.text is string else none) %}
+<section class="data">
+  <h4>{{ label }}<button type="button" class="copy" data-copy>Copy</button></h4>
+  {% if talk %}
+  <div class="talk">
+    {% for message in talk %}
+    <div><b>{{ message.role }}</b><pre>{{ message.text }}</pre></div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <pre>{{ text if text is not none else value | pretty }}</pre>
+  {% endif %}
+</section>
+{% endif %}
+{%- endmacro %}

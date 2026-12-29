@@ -1,246 +1,110 @@
 {% extends "base.html" %}
+{% from "_macros.html" import status, totals %}
 {% block title %}{{ run.name }}{% endblock %}
 {% block content %}
-
-<div class="run-header">
-  <a href="/" class="back">← All runs</a>
-  <div class="run-title-row">
-    <div class="fp-wrap">
-      <div class="fingerprint fingerprint-lg">
-        {% for cell in fingerprint %}
-        <span class="fp-cell {% if cell %}fp-cell-on{% else %}fp-cell-off{% endif %}{% if cell and run.status == 'error' %} fp-cell-error{% endif %}"></span>
-        {% endfor %}
-      </div>
-      <div class="fp-label mono dimmed">fp · {{ fp_hash }}</div>
-    </div>
-    <h1 class="mono">{{ run.name }}</h1>
-    {% if run.status == 'ok' %}
-      <span class="badge badge-ok">ok</span>
-    {% elif run.status == 'error' %}
-      <span class="badge badge-error">error</span>
-    {% else %}
-      <span class="badge badge-running">running</span>
-    {% endif %}
-    <button class="btn-share"
-            hx-get="/share/preview/{{ run.id }}"
-            hx-target="#modal-container"
-            hx-swap="innerHTML">Share</button>
-    {% if run.status != 'running' %}
-    <button class="btn-replay" id="btn-replay" onclick="startReplay()">▶ replay</button>
-    {% endif %}
+<div id="run"{% if run.status == 'running' %} hx-get="/run/{{ run.id }}" hx-trigger="every 2s" hx-select="#run" hx-swap="outerHTML" data-live{% endif %} data-id="{{ run.id }}">
+<a class="back" href="/">All runs</a>
+<div class="head">
+  <div>
+    <h1>{{ run.name }} {{ status(run.status) }}</h1>
+    <p class="soft">{{ run.started_at | when('full') }}{% if run.agent_version %}, version {{ run.agent_version }}{% endif %}</p>
   </div>
-  <div class="run-meta">
-    <span class="mono dimmed">{{ run.id }}</span>
-    <span class="sep dimmed">·</span>
-    <span class="dimmed">{{ run.started_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC</span>
-    <span class="sep dimmed">·</span>
-    <span class="mono">{{ run_duration_ms }}ms total</span>
-    {% if run.error_message %}
-    <span class="sep dimmed">·</span>
-    <span class="error-msg">{{ run.error_message }}</span>
+  {{ totals(usage, total_ms, steps | length) }}
+  <div class="actions">
+    {% if run.status != 'running' and steps %}
+    <button type="button" class="quiet" id="replay">Replay</button>
     {% endif %}
-  </div>
-  <div class="run-summary mono dimmed">
-    {% if llm_count > 0 %}
-      {{ run_duration_ms }}ms  ·  {{ llm_count }} LLM call{{ 's' if llm_count != 1 }}  ·  {{ total_tokens }} token{{ 's' if total_tokens != 1 }}  ·  {{ total_cost_usd | format_cost }}
-    {% else %}
-      {{ run_duration_ms }}ms  ·  {{ span_count }} span{{ 's' if span_count != 1 }}  ·  no LLM calls
-    {% endif %}
+    <button type="button" class="button" hx-get="/share/preview/{{ run.id }}" hx-target="#dialog">Share</button>
   </div>
 </div>
 
-{% if run.status == 'running' %}
-<div id="anomaly-zone"
-     hx-get="/anomalies-banner/{{ run.id }}"
-     hx-trigger="every 5s"
-     hx-target="#anomaly-zone"
-     hx-swap="innerHTML">
-</div>
+{% if run.error_message %}
+<div class="problem"><b>This run failed</b><pre>{{ run.error_message }}</pre></div>
 {% endif %}
+{% for warning in warnings %}
+<div class="problem"><b>Worth a look</b><p>{{ warning.message }}</p></div>
+{% endfor %}
 
-<div class="tab-bar">
-  <button class="tab-btn active" data-tab="timeline">[ TIMELINE ]</button>
-  <button class="tab-btn" data-tab="cost">[ COST ]</button>
+<div class="tabs" role="tablist" aria-label="Run views">
+  <button type="button" role="tab" id="tab-timeline" aria-controls="view-timeline" aria-selected="true">Timeline</button>
+  <button type="button" role="tab" id="tab-cost" aria-controls="view-cost" aria-selected="false" tabindex="-1">Cost</button>
 </div>
 
-<div id="tab-timeline" class="tab-content active">
-  <div class="waterfall-layout">
-
-    <!-- Left: waterfall -->
-    <div class="scroll-fade-wrap">
-    <div class="waterfall-pane">
-
-      <div class="ruler">
-        <span>0</span>
-        <span>{{ (run_duration_ms * 0.25)|round|int }}ms</span>
-        <span>{{ (run_duration_ms * 0.5)|round|int }}ms</span>
-        <span>{{ (run_duration_ms * 0.75)|round|int }}ms</span>
-        <span>{{ run_duration_ms }}ms</span>
+<div class="view layout" id="view-timeline" role="tabpanel" aria-labelledby="tab-timeline">
+  <div class="chart" id="chart" data-ms="{{ total_ms | round }}">
+    <div class="ticks" aria-hidden="true">
+      {% for tick in ticks %}<span style="left:{{ tick.at | round(3) }}%">{{ tick.ms | tick }}</span>{% endfor %}
+    </div>
+    <div class="playhead" aria-hidden="true"><i></i></div>
+    <div class="steps" id="steps">
+      <div class="pick" id="pick"></div>
+      <div class="row" data-id="run" data-depth="0">
+        <button type="button" class="step" hx-get="/run/{{ run.id }}/about" hx-target="#details" aria-pressed="{{ 'true' if picked == 'run' else 'false' }}">
+          <span class="label"><span>{{ run.name }}</span></span>
+          <span class="track"><i class="k-agent" style="left:0;width:100%;--s:0;--w:1"></i></span>
+          <b>{{ total_ms | duration }}</b>
+        </button>
       </div>
-
-      {% for sp in spans %}
-      <div class="span-row">
-        <div class="span-label mono" title="{{ sp.name }}">{{ sp.display_name }}</div>
-        <div class="span-track">
-          <div class="span-bar {{ 'kind-error' if sp.status == 'error' else 'kind-' + sp.kind }}"
-               style="left:{{ sp.start_pct }}%;width:{{ sp.width_pct }}%"
-               data-start-ms="{{ sp.offset_ms }}"
-               data-end-ms="{{ sp.end_ms }}"
-               hx-get="/span/{{ sp.id }}"
-               hx-target="#detail-panel"
-               hx-swap="innerHTML"
-               title="{{ sp.name }} · {{ sp.duration_ms }}ms">
-          </div>
-        </div>
+      {% for step in steps %}
+      <div class="row" data-id="{{ step.id }}" data-depth="{{ step.depth }}" style="--depth:{{ step.depth }}">
+        {% if step.has_children %}<button type="button" class="fold" aria-expanded="true" aria-label="Steps inside {{ step.name }}"></button>{% endif %}
+        <button type="button" class="step" hx-get="/span/{{ step.id }}" hx-target="#details" aria-pressed="{{ 'true' if picked == step.id else 'false' }}">
+          <span class="label" title="{{ step.name }}"><span>{{ step.name }}</span>{% if step.mark %} <em>{{ step.mark }}</em>{% elif step.status == 'running' %} <em>running</em>{% endif %}</span>
+          <span class="track"><i class="{{ 'k-failed' if step.loud else 'k-' + step.kind }}" style="left:{{ step.left }}%;width:{{ step.width }}%;--s:{{ (step.left / 100) | round(4) }};--w:{{ (step.width / 100) | round(4) }}"></i></span>
+          <b>{{ step.duration_ms | duration }}</b>
+        </button>
       </div>
-      {% else %}
-      <p class="empty">No spans recorded yet.</p>
       {% endfor %}
-
     </div>
-    </div>
-
-    <!-- Right: detail panel -->
-    <div id="detail-panel" class="detail-pane">
-      <p class="detail-hint dimmed">← Click a span to inspect it</p>
-    </div>
-
+    {% if steps %}
+    <p class="legend">
+      {% for kind in kinds %}<i class="k-{{ kind }}"></i>{{ KIND_NAMES[kind] }}{% endfor %}
+      {% if steps | selectattr('mark', 'equalto', 'failed') | list %}<i class="k-failed"></i>Failed
+      {%- elif steps | selectattr('mark', 'defined') | list %}<i class="k-failed"></i>Slowest step{% endif %}
+    </p>
+    {% else %}
+    <p class="soft none">No steps were recorded inside this run. Use <code>span()</code> in your function, or call OpenAI or Anthropic, and they'll appear here.</p>
+    {% endif %}
   </div>
+  <svg class="link" id="link" aria-hidden="true"><path fill="none"/><circle r="7"/></svg>
+  <aside class="details" aria-label="Step details">
+    <button type="button" class="close" id="close" aria-label="Close details" title="Close">×</button>
+    <div id="details" aria-live="polite">{% with span = details.span, metadata = details.metadata %}{% set input = details.input %}{% set output = details.output %}{% set usage = details.usage %}{% set context = details.context %}{% set duration_ms = details.duration_ms %}{% set start_ms = details.start_ms %}{% include "_step.html" %}{% endwith %}</div>
+  </aside>
 </div>
 
-<div id="tab-cost" class="tab-content">
-  {% if cost_rows %}
-  <table class="cost-table">
-    <thead>
-      <tr>
-        <th>Span</th>
-        <th>Parent</th>
-        <th>Model</th>
-        <th>Tokens In</th>
-        <th>Tokens Out</th>
-        <th>Duration</th>
-        <th>Cost</th>
-      </tr>
-    </thead>
+<div class="view" id="view-cost" role="tabpanel" aria-labelledby="tab-cost" hidden>
+  {% if calls %}
+  {% if usage.cost %}
+  <div class="split" aria-hidden="true">
+    {% for call in calls[:8] if call.usage.cost %}
+    <div style="flex-grow:{{ call.usage.cost / usage.cost * 100 }}"><span>{{ call.name }}</span> <b>{{ '%.0f' % (call.usage.cost / usage.cost * 100) }}%</b></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <table class="costs">
+    <thead><tr><th>AI call</th><th>Started by</th><th>Model</th><th class="n">Tokens in</th><th class="n">Tokens out</th><th class="n">Time</th><th class="n">Cost</th></tr></thead>
     <tbody>
-      {% for row in cost_rows %}
+      {% for call in calls %}
       <tr>
-        <td class="mono" title="{{ row.name }}">{{ row.display_name }}</td>
-        <td class="mono dimmed">{{ row.parent_name or '—' }}</td>
-        <td class="mono">{{ row.model }}</td>
-        <td class="mono">{{ row.prompt_tokens }}</td>
-        <td class="mono">{{ row.completion_tokens }}</td>
-        <td class="mono">{{ row.duration_ms }}ms</td>
-        <td class="mono">{{ row.cost_usd | format_cost }}</td>
+        <td>{{ call.name }}</td>
+        <td class="soft">{{ names.get(call.parent_id, run.name) }}</td>
+        <td>{{ call.usage.model or 'unknown' }}</td>
+        <td class="n">{{ '{:,}'.format(call.usage.tokens_in) }}</td>
+        <td class="n">{{ '{:,}'.format(call.usage.tokens_out) }}</td>
+        <td class="n">{{ call.duration_ms | duration }}</td>
+        <td class="n">{{ call.usage.cost | cost }}</td>
       </tr>
       {% endfor %}
     </tbody>
-    <tfoot>
-      <tr class="cost-totals">
-        <td colspan="3" class="mono">Totals</td>
-        <td class="mono">{{ cost_rows|sum(attribute='prompt_tokens') }}</td>
-        <td class="mono">{{ cost_rows|sum(attribute='completion_tokens') }}</td>
-        <td class="mono"></td>
-        <td class="mono">{{ total_cost_usd | format_cost }}</td>
-      </tr>
-    </tfoot>
+    <tfoot><tr><th colspan="3">Total</th><td class="n">{{ '{:,}'.format(usage.tokens_in) }}</td><td class="n">{{ '{:,}'.format(usage.tokens_out) }}</td><td></td><td class="n">{{ usage.cost | cost }}{% if usage.unpriced and usage.cost %}+{% endif %}</td></tr></tfoot>
   </table>
+  {% if usage.unpriced %}
+  <p class="soft">GlassPipe doesn't know the price of {{ usage.unpriced | join(', ') }}, so the real total is higher.</p>
+  {% endif %}
   {% else %}
-  <div class="cost-empty">
-    <span class="bracket-label"><span class="code">[ INFO ]</span> <span class="label-text">No LLM calls detected in this trace.</span></span>
-  </div>
+  <div class="empty"><h2>No AI calls in this run</h2><p>Calls to OpenAI and Anthropic show up here with their tokens and cost.</p></div>
   {% endif %}
 </div>
-
-<div id="modal-container"></div>
-
-<script>
-(function() {
-  var btns = document.querySelectorAll('.tab-btn');
-  btns.forEach(function(btn) {
-    btn.addEventListener('click', function() {
-      btns.forEach(function(b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-      document.querySelectorAll('.tab-content').forEach(function(tc) { tc.classList.remove('active'); });
-      document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
-    });
-  });
-})();
-
-var _replayTimer = null;
-
-function startReplay() {
-  var btn = document.getElementById('btn-replay');
-  var pane = document.querySelector('.waterfall-pane');
-  if (!pane || !btn) return;
-
-  var bars = Array.prototype.slice.call(pane.querySelectorAll('.span-bar'));
-  if (!bars.length) return;
-
-  bars.sort(function(a, b) {
-    return parseFloat(a.dataset.startMs) - parseFloat(b.dataset.startMs);
-  });
-
-  pane.classList.add('replaying');
-  btn.textContent = '■ stop';
-  btn.classList.add('active');
-  btn.onclick = stopReplay;
-
-  var totalMs = parseFloat(bars[bars.length - 1].dataset.endMs) || 1000;
-  var playDur;
-  if (totalMs <= 2000) playDur = 2000;
-  else if (totalMs >= 8000) playDur = 8000;
-  else playDur = totalMs;
-  var scale = playDur / totalMs;
-
-  var startTime = performance.now();
-  var scheduled = [];
-
-  bars.forEach(function(bar) {
-    var barStart = parseFloat(bar.dataset.startMs) * scale;
-    scheduled.push({ bar: bar, at: barStart });
-  });
-
-  var idx = 0;
-
-  function tick() {
-    var elapsed = performance.now() - startTime;
-    while (idx < scheduled.length && scheduled[idx].at <= elapsed) {
-      scheduled[idx].bar.classList.add('replay-visible');
-      idx++;
-    }
-    if (idx < scheduled.length) {
-      _replayTimer = requestAnimationFrame(tick);
-    } else {
-      while (idx < scheduled.length) {
-        scheduled[idx].bar.classList.add('replay-visible');
-        idx++;
-      }
-      setTimeout(function() { stopReplay(); }, 1200);
-    }
-  }
-
-  _replayTimer = requestAnimationFrame(tick);
-}
-
-function stopReplay() {
-  if (_replayTimer) {
-    cancelAnimationFrame(_replayTimer);
-    _replayTimer = null;
-  }
-  var pane = document.querySelector('.waterfall-pane');
-  var btn = document.getElementById('btn-replay');
-  if (pane) {
-    pane.classList.remove('replaying');
-    var bars = pane.querySelectorAll('.span-bar');
-    bars.forEach(function(b) { b.classList.remove('replay-visible'); });
-  }
-  if (btn) {
-    btn.textContent = '▶ replay';
-    btn.classList.remove('active');
-    btn.onclick = startReplay;
-  }
-}
-</script>
-
+</div>
 {% endblock %}

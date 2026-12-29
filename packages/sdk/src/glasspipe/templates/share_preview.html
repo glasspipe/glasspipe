@@ -1,105 +1,34 @@
-<div class="modal-overlay">
-  <div class="modal-card">
-
-    <!-- Pinned header -->
-    <div class="modal-header">
-      <div class="modal-title-row">
-        <h2>Review before sharing</h2>
-        <button class="modal-close"
-                hx-get="/share/cancel"
-                hx-target="#modal-container"
-                hx-swap="innerHTML"
-                aria-label="Cancel">✕</button>
-      </div>
-      <p class="dimmed modal-subtitle">
-        {% if total_redacted > 0 %}
-          Hid {{ total_redacted }} value{{ 's' if total_redacted != 1 else '' }} that looked sensitive. Review carefully &mdash; detection is not exhaustive.
-        {% else %}
-          No known patterns detected &mdash; but review carefully. Detection is not exhaustive.
-        {% endif %}
-      </p>
-
-      <div class="preview-run-summary">
-        <span class="mono">{{ run.name }}</span>
-        <span class="sep dimmed">·</span>
-        <span class="dimmed">{{ spans|length }} span{{ 's' if spans|length != 1 else '' }}</span>
-        <span class="sep dimmed">·</span>
-        {% if run.status == 'ok' %}
-          <span class="badge badge-ok">ok</span>
-        {% elif run.status == 'error' %}
-          <span class="badge badge-error">error</span>
-        {% else %}
-          <span class="badge badge-running">running</span>
-        {% endif %}
-      </div>
-    </div>
-
-    <!-- Scrollable span list -->
-    <div class="preview-spans-scroll">
-      {% if run.error_message %}
-      <div class="preview-json-block">
-        <div class="preview-json-label">error message</div>
-        <pre class="preview-json">{{ run.error_message | redacted_json }}</pre>
-      </div>
-      {% endif %}
-      {% for sp in spans %}
-      <div class="preview-span">
-        <div class="preview-span-header">
-          <span class="mono preview-span-name">{{ sp.name }}</span>
-          <span class="badge badge-kind kind-{{ 'error' if sp.status == 'error' else sp.kind }}">
-            {{ sp.kind }}
-          </span>
-          {% if sp.status == 'error' %}
-            <span class="badge badge-error">error</span>
-          {% endif %}
-        </div>
-
-        {% if sp.input is not none %}
-        <div class="preview-json-block">
-          <div class="preview-json-label">input</div>
-          <pre class="preview-json">{{ sp.input | redacted_json }}</pre>
-        </div>
-        {% endif %}
-
-        {% if sp.output is not none %}
-        <div class="preview-json-block">
-          <div class="preview-json-label">output</div>
-          <pre class="preview-json">{{ sp.output | redacted_json }}</pre>
-        </div>
-        {% endif %}
-
-        {% if sp.metadata is not none %}
-        <div class="preview-json-block">
-          <div class="preview-json-label">details</div>
-          <pre class="preview-json">{{ sp.metadata | redacted_json }}</pre>
-        </div>
-        {% endif %}
-
-        {% if sp.input is none and sp.output is none and sp.metadata is none %}
-        <p class="dimmed preview-no-data">no data recorded</p>
-        {% endif %}
-      </div>
-      {% else %}
-      <p class="dimmed empty">No spans recorded for this run.</p>
-      {% endfor %}
-      <details class="preview-span">
-        <summary class="preview-json-label">Everything that will be sent, including IDs and times</summary>
-        <pre class="preview-json">{{ payload | redacted_json }}</pre>
-      </details>
-    </div>
-
-    <!-- Pinned action row -->
-    <div class="modal-actions">
-      <button class="btn-cancel"
-              hx-get="/share/cancel"
-              hx-target="#modal-container"
-              hx-swap="innerHTML">Cancel</button>
-      <button class="btn-confirm"
-              hx-post="/share/confirm/{{ run.id }}"
-              hx-vals='{"digest": "{{ digest }}"}'
-              hx-target="#modal-container"
-              hx-swap="innerHTML">Share publicly →</button>
-    </div>
-
+{% from "_macros.html" import status %}
+{% macro part(label, value) %}
+{% if value is not none %}<section class="data"><h4>{{ label }}</h4><pre>{{ value | redacted_json }}</pre></section>{% endif %}
+{% endmacro %}
+<dialog aria-labelledby="dialog-title">
+  <h2 id="dialog-title">Review before sharing</h2>
+  <p>
+    {% if total_redacted %}<b>{{ total_redacted }} {{ 'secret was' if total_redacted == 1 else 'secrets were' }} hidden.</b>{% else %}<b>No secrets were found.</b>{% endif %}
+    No tool catches everything, so read this first. It is exactly what will be sent.
+  </p>
+  <div class="review" tabindex="0">
+    <h3>{{ run.name }} {{ status(run.status) }}</h3>
+    {{ part('Error', run.error_message) }}
+    {% for sp in spans %}
+    <article>
+      <h3>{{ sp.name }}{% if sp.status == 'error' %} {{ status(sp.status) }}{% endif %}</h3>
+      <p class="soft">{{ KIND_NAMES.get(sp.kind, 'Step') }}{% if sp.input is none and sp.output is none and sp.metadata is none %}, nothing recorded{% endif %}</p>
+      {{ part('Input', sp.input) }}
+      {{ part('Output', sp.output) }}
+      {{ part('More details', sp.metadata) }}
+    </article>
+    {% else %}
+    <p class="soft">This run has no steps.</p>
+    {% endfor %}
+    <details>
+      <summary>Everything that will be sent, including IDs and times</summary>
+      <pre>{{ payload | redacted_json }}</pre>
+    </details>
   </div>
-</div>
+  <form method="dialog" class="actions">
+    <button class="quiet">Cancel</button>
+    <button type="button" class="button" hx-post="/share/confirm/{{ run.id }}" hx-vals='{"digest": "{{ digest }}"}' hx-target="#dialog" hx-disabled-elt="this">Create public link</button>
+  </form>
+</dialog>

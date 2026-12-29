@@ -41,12 +41,12 @@ def test_index_htmx_poll_returns_partial(client):
     html = resp.get_data(as_text=True)
     assert resp.status_code == 200
     assert "<!DOCTYPE html>" not in html
-    assert 'id="runs-container"' in html
+    assert 'id="runs"' in html
 
 
 def test_version_filter_and_badges(client):
     html = client.get("/").get_data(as_text=True)
-    assert "version-chip" in html
+    assert 'name="version"' in html
     assert "v1.2.0" in html and "v1.3.0" in html
 
     filtered = client.get("/?version=v1.2.0").get_data(as_text=True)
@@ -61,7 +61,7 @@ def test_delete_run_returns_partial_not_full_page(client):
     html = resp.get_data(as_text=True)
     assert resp.status_code == 200
     assert "<!DOCTYPE html>" not in html
-    assert 'id="runs-container"' in html
+    assert 'id="runs"' in html
     assert ids[0] not in html
 
 
@@ -74,26 +74,156 @@ def test_clear_runs_returns_empty_state_partial(client):
     assert _run_ids(client) == []
 
 
-def test_run_cost_ticker_never_rearms_load_trigger(client):
-    """A 'load' trigger on the re-armed ticker would re-fire on every swap and
-    turn polling into a request loop — the response must use 'every 4s' only."""
-    from glasspipe.storage import get_session, Run
-    from sqlalchemy import select, update
+def _set(run_id, **values):
+    from sqlalchemy import update
+    from glasspipe.storage import Run, get_session
 
-    ids = _run_ids(client)
     with get_session() as session:
-        session.execute(update(Run).where(Run.id == ids[0]).values(status="running"))
+        session.execute(update(Run).where(Run.id == run_id).values(**values))
         session.commit()
 
-    html = client.get(f"/run-cost/{ids[0]}").get_data(as_text=True)
-    assert 'hx-trigger="every 4s"' in html
-    assert "load" not in html
+
+def _add_run(run_id, spans=(), name="agent", seconds=10, ago_days=0, **values):
+    """spans: (id, parent, name, kind, start, length, extra columns)"""
+    from datetime import datetime, timedelta, timezone
+    from glasspipe.storage import Run, Span, get_session
+
+    start = datetime.now(timezone.utc) - timedelta(days=ago_days, minutes=1)
+    with get_session() as session:
+        session.add(Run(**{"id": run_id, "name": name, "started_at": start, "status": "ok",
+                           "ended_at": start + timedelta(seconds=seconds), **values}))
+        for sid, parent, sname, kind, at, length, extra in spans:
+            session.add(Span(**{
+                "id": sid, "run_id": run_id, "parent_span_id": parent, "name": sname, "kind": kind,
+                "started_at": start + timedelta(seconds=at),
+                "ended_at": start + timedelta(seconds=at + length), "status": "ok", **extra}))
+        session.commit()
+
+
+def test_list_only_redraws_when_something_changed(client):
+    seen = client.get("/").headers["X-Seen"]
+    poll = {"HX-Request": "true", "X-Seen": seen}
+    assert client.get("/", headers=poll).status_code == 204
+    _add_run("new")
+    assert client.get("/", headers=poll).status_code == 200
+
+
+def test_back_button_gets_a_whole_page(client):
+    headers = {"HX-Request": "true", "HX-History-Restore-Request": "true"}
+    assert "<!DOCTYPE html>" in client.get("/", headers=headers).get_data(as_text=True)
+
+
+def test_only_a_running_run_refreshes_itself(client):
+    run_id = _run_ids(client)[0]
+    assert "every 2s" not in client.get(f"/run/{run_id}").get_data(as_text=True)
+    _set(run_id, status="running", ended_at=None)
+    assert "every 2s" in client.get(f"/run/{run_id}").get_data(as_text=True)
+
+
+def test_search_covers_every_run_and_step(client):
+    for i in range(25):
+        _add_run(f"r{i}", [(f"s{i}", None, "send_100%_refund" if i == 24 else "x", "tool", 0, 1, {})], ago_days=i + 1)
+    page = client.get("/").get_data(as_text=True)
+    assert "Showing 20 of 29 runs" in page and "/run/r24" not in page
+    assert "/run/r24" in client.get("/?show=40").get_data(as_text=True)
+    found = client.get("/?q=100%25_REF").get_data(as_text=True)
+    assert "/run/r24" in found and "1 run\n" in found
+    assert "No runs match" in client.get("/?q=1_0").get_data(as_text=True)  # _ is not a wildcard
+    assert "/run/r" not in client.get("/?status=error").get_data(as_text=True)
+
+
+def test_timeline_shows_which_step_started_which(client):
+    from glasspipe._dashboard_data import load_steps
+    from glasspipe.storage import Run, get_session
+
+    _add_run("tree", [
+        ("b", None, "second", "tool", 5, 1, {}),
+        ("a", None, "first", "agent", 0, 4, {}),
+        ("a1", "a", "inside_first", "tool", 1, 1, {}),
+        ("lost", "gone", "parent_is_missing", "tool", 7, 1, {}),
+        ("x", "y", "circle_x", "tool", 8, 1, {}),
+        ("y", "x", "circle_y", "tool", 8, 1, {}),
+    ])
+    with get_session() as session:
+        steps, _ = load_steps(session, session.get(Run, "tree"))
+    assert [(s["id"], s["depth"]) for s in steps[:4]] == [("a", 1), ("a1", 2), ("b", 1), ("lost", 1)]
+    assert {s["id"] for s in steps[4:]} == {"x", "y"}
+    assert client.get("/run/tree").status_code == 200
+
+
+def test_opens_on_the_step_where_the_failure_began(client):
+    bad = {"status": "error", "error_message": "no rooms left"}
+    _add_run("fail", [
+        ("outer", None, "book", "agent", 0, 9, {"status": "error", "error_message": "outer"}),
+        ("inner", "outer", "search_rooms", "tool", 1, 2, bad),
+    ], status="error", error_message="outer")
+    html = client.get("/run/fail").get_data(as_text=True)
+    details = html[html.index('id="details"'):html.index('id="view-cost"')]
+    assert "search_rooms" in details and "no rooms left" in details
+
+
+def test_unknown_price_is_not_shown_as_free(client):
+    known = '{"model": "gpt-4o", "prompt_tokens": 1000000, "completion_tokens": 0}'
+    unknown = '{"model": "my-model", "prompt_tokens": 10, "completion_tokens": 5, "cost_usd": 0.0}'
+    _add_run("price", [("p1", None, "one", "llm", 0, 1, {"metadata_json": known}),
+                       ("p2", None, "two", "llm", 1, 1, {"metadata_json": unknown})])
+    html = client.get("/run/price").get_data(as_text=True)
+    assert "know the price of my-model" in html
+    assert "$2.50" in html
+    assert "<dd>unknown</dd>" in client.get("/span/p2").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("stored", ['"plain text"', "not json", "[1, 2]", "5", "null", ""])
+def test_unusual_details_never_break_a_page(client, stored):
+    _add_run("odd", [("o1", None, "call", "llm", 0, 1, {"metadata_json": stored, "input_json": stored})],
+             metadata_json=stored)
+    for url in ("/", "/run/odd", "/run/odd/about", "/span/o1", "/share/preview/odd"):
+        assert client.get(url).status_code == 200, url
+
+
+def test_text_from_a_trace_cannot_become_code(client):
+    evil = "<img src=x onerror=alert(1)>"
+    _add_run("evil", [(f"e{i}", None, evil, "tool", i, 1, {"input_json": f'"{evil}"'}) for i in range(6)],
+             name=evil, status="running", ended_at=None, error_message=evil, agent_version=evil)
+    for url in ("/", "/run/evil", "/span/e1", "/share/preview/evil"):
+        response = client.get(url)
+        assert "<img src=x" not in response.get_data(as_text=True), url
+        assert "script-src 'self';" in response.headers["Content-Security-Policy"]
+
+
+def test_compare_pairs_steps_and_names_the_differences(client):
+    _add_run("one", [("1a", None, "plan", "llm", 0, 1, {}), ("1b", None, "fetch", "tool", 1, 1, {}),
+                     ("1c", None, "fetch", "tool", 2, 1, {})], seconds=3)
+    _add_run("two", [("2a", None, "plan", "llm", 0, 4, {}), ("2z", None, "check", "tool", 4, 1, {}),
+                     ("2b", None, "fetch", "tool", 5, 1, {})], seconds=6)
+    html = client.get("/compare?a=one&b=two").get_data(as_text=True)
+    assert "3.00s slower" in html
+    assert html.count("only in A") == 1 and html.count("only in B") == 1
+    assert html.index("biggest change") < html.index("check")
+    assert client.get("/compare?a=one&b=one").status_code == 400
+    assert client.get("/compare?a=one&b=nope").status_code == 404
+
+
+@pytest.mark.parametrize("ms, text", [
+    (0, "0ms"), (0.4, "<1ms"), (42, "42ms"), (1030, "1.03s"), (12_340, "12.3s"),
+    (59_990, "1m 00s"), (71_200, "1m 11s"), (3_660_000, "1h 01m")])
+def test_durations_read_naturally(ms, text):
+    from glasspipe._dashboard import format_duration
+    assert format_duration(ms) == text
+
+
+@pytest.mark.parametrize("dollars, text", [
+    (None, "unknown"), (0, "$0"), (0.0000001, "<0.01¢"), (0.0042, "0.42¢"), (0.012, "1.2¢"),
+    (0.37, "37¢"), (0.999, "$1.00"), (1234.5, "$1,234.50")])
+def test_costs_read_naturally(dollars, text):
+    from glasspipe._dashboard import format_cost
+    assert format_cost(dollars) == text
 
 
 def test_run_detail_and_span_detail(client):
     ids = _run_ids(client)
     detail = client.get(f"/run/{ids[0]}").get_data(as_text=True)
-    assert "TIMELINE" in detail
+    assert "Timeline" in detail
 
     from glasspipe.storage import get_session, Span
     from sqlalchemy import select
