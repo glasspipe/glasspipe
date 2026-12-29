@@ -110,9 +110,14 @@ def tool_call(name, arguments, call_id=None, by_provider: bool = False) -> dict:
 # --- one recorded call -----------------------------------------------------
 
 class Call:
-    def __init__(self, reader, kwargs: dict) -> None:
+    def __init__(self, reader, client, kwargs: dict) -> None:
         self.reader = reader
         self.kwargs = kwargs
+        # What to send. The same, except that a stream may need to ask for its
+        # token counts; see ChatReader.also_send.
+        extra = _quietly(reader.also_send, client, kwargs) if _raw_kind(kwargs) is None else None
+        self.asked_for_usage = bool(extra)
+        self.to_send = {**kwargs, **extra} if extra else kwargs
         self.is_stream = bool(kwargs.get("stream"))
         self.span_id = _new_id()
         self.run_id = _current_run_id.get()
@@ -125,6 +130,9 @@ class Call:
         )
         self.started = time.monotonic()
 
+    def elapsed_ms(self) -> float:
+        return round((time.monotonic() - self.started) * 1000, 2)
+
     def enter(self) -> None:
         self._outer_call = _current_call.get()
         _current_call.set(self)
@@ -135,18 +143,27 @@ class Call:
         _current_span_id.set(self.parent_span_id)
 
     def returned(self, response) -> None:
+        from glasspipe.instruments._streams import follow
+
         reply = Reply()  # saved empty if the real one cannot be read
+        followed = False
         try:
             response = _open_raw_response(self.kwargs, response)
-            if response is not None and not self.is_stream:
+            if self.is_stream:
+                followed = follow(self, response)
+            elif response is not None:
                 reply = self.reader.read(response)
         finally:
-            self.save(reply)
+            if not followed:
+                self.save(reply)
 
     def failed(self, exc: BaseException) -> None:
         self.save(Reply(), *_outcome(exc))
 
-    def save(self, reply: Reply, status: str = "ok", error_message: str | None = None) -> None:
+    def save(
+        self, reply: Reply, status: str = "ok", error_message: str | None = None,
+        *, ended_at=None, latency_ms: float | None = None, details: dict | None = None,
+    ) -> None:
         asked_for = self.kwargs.get("model")
         reply.model = reply.model or (asked_for if isinstance(asked_for, str) else "unknown")
         if status == "ok" and reply.error:
@@ -155,11 +172,12 @@ class Call:
             "model": reply.model,
             "prompt_tokens": reply.input_tokens,
             "completion_tokens": reply.output_tokens,
-            "latency_ms": round((time.monotonic() - self.started) * 1000, 2),
+            "latency_ms": self.elapsed_ms() if latency_ms is None else latency_ms,
             "cost_usd": reply.cost(),
         }
         if self.is_stream:
             metadata["stream"] = True
+        metadata.update({k: v for k, v in (details or {}).items() if v is not None})
         for key in ("cached_tokens", "cache_write_tokens"):
             if getattr(reply, key):
                 metadata[key] = getattr(reply, key)
@@ -167,8 +185,15 @@ class Call:
             metadata["service_tier"] = reply.service_tier
         _safe_write(
             storage.write_span_end,
-            self.span_id, status, None, reply.output(), metadata, error_message,
+            self.span_id, status, None, reply.output(), metadata, error_message, ended_at,
         )
+
+
+def _raw_kind(kwargs: dict):
+    headers = kwargs.get("extra_headers")
+    if not isinstance(headers, dict):
+        return None
+    return next((v for k, v in headers.items() if str(k).lower() == _RAW_HEADER), None)
 
 
 def _open_raw_response(kwargs: dict, response):
@@ -177,10 +202,7 @@ def _open_raw_response(kwargs: dict, response):
     Returns None if the reply has not been downloaded yet
     (with_streaming_response): reading it here would take it from the user.
     """
-    headers = kwargs.get("extra_headers")
-    kind = None
-    if isinstance(headers, dict):
-        kind = next((v for k, v in headers.items() if str(k).lower() == _RAW_HEADER), None)
+    kind = _raw_kind(kwargs)
     if kind is None:
         return response
     if kind == "stream" or not callable(getattr(response, "parse", None)):
@@ -192,32 +214,36 @@ def _open_raw_response(kwargs: dict, response):
     return parsed
 
 
+_warned: set[str] = set()
+
+
 def _quietly(fn, *args):
-    """Run one of our own functions. If it fails, warn and carry on."""
+    """Run one of our own functions. If it fails, say so once and carry on."""
     try:
         return fn(*args)
     except Exception as exc:
-        print(f"glasspipe warning: could not record an AI call ({type(exc).__name__}: {exc})", file=sys.stderr)
+        problem = f"{type(exc).__name__}: {exc}"
+        if problem not in _warned:
+            _warned.add(problem)
+            print(f"glasspipe warning: could not record an AI call in full ({problem})", file=sys.stderr)
         return None
 
 
-def _start(reader, args, kwargs) -> Call | None:
+def _start(reader, client, kwargs) -> Call | None:
     if _current_run_id.get() is None or _current_call.get() is not None:
         return None
-    if args:  # the clients take names only; this is for look-alikes
-        kwargs = {**dict(zip(("messages", "model"), args)), **kwargs}
-    return _quietly(Call, reader, kwargs)
+    return _quietly(Call, reader, client, kwargs)
 
 
 def record_sync(original, reader):
     @functools.wraps(original, updated=())
     def wrapper(self, *args, **kwargs):
-        call = _start(reader, args, kwargs)
+        call = _start(reader, self, kwargs)
         if call is None:
             return original(self, *args, **kwargs)
         call.enter()
         try:
-            response = original(self, *args, **kwargs)
+            response = original(self, *args, **call.to_send)
         except BaseException as exc:
             call.leave()
             _quietly(call.failed, exc)
@@ -232,12 +258,12 @@ def record_sync(original, reader):
 def record_async(original, reader):
     @functools.wraps(original, updated=())
     async def wrapper(self, *args, **kwargs):
-        call = _start(reader, args, kwargs)
+        call = _start(reader, self, kwargs)
         if call is None:
             return await original(self, *args, **kwargs)
         call.enter()
         try:
-            response = await original(self, *args, **kwargs)
+            response = await original(self, *args, **call.to_send)
         except BaseException as exc:
             call.leave()
             _quietly(call.failed, exc)
@@ -247,6 +273,45 @@ def record_async(original, reader):
         return response
 
     return wrapper
+
+
+def record_stream_helper(original, reader):
+    """For Anthropic's messages.stream(). It returns a manager that sends the
+    request only when the program enters its ``with`` block, so that is the
+    moment to record."""
+
+    @functools.wraps(original, updated=())
+    def wrapper(self, *args, **kwargs):
+        manager = original(self, *args, **kwargs)
+        if _current_run_id.get() is not None:
+            _quietly(_record_manager, manager, reader, {**kwargs, "stream": True})
+        return manager
+
+    return wrapper
+
+
+def _record_manager(manager, reader, kwargs) -> None:
+    name = next(k for k in vars(manager) if k.endswith("__api_request"))
+    request = getattr(manager, name)
+    if callable(request):
+        send = record_sync(lambda self, **_: request(), reader)
+        setattr(manager, name, lambda: send(None, **kwargs))
+        return
+
+    async def wait_for(self, **_):
+        return await request
+
+    setattr(manager, name, _Awaitable(lambda: record_async(wait_for, reader)(None, **kwargs)))
+
+
+class _Awaitable:
+    """A request that starts when awaited, and does not complain if it never is."""
+
+    def __init__(self, start) -> None:
+        self._start = start
+
+    def __await__(self):
+        return self._start().__await__()
 
 
 # --- switching recording on and off ----------------------------------------

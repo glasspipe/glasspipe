@@ -19,6 +19,9 @@ _current_span_id: ContextVar[str | None] = ContextVar("glasspipe_span_id", defau
 # it was started from; a @trace function called there then starts a new run.
 _active_runs: set[str] = set()
 
+# Called with the run id just before a run is saved as finished.
+_on_run_end: list = []
+
 _patched = False
 _announced = False
 
@@ -153,6 +156,11 @@ class _Recording:
         if not self._is_run:
             _safe_write(storage.write_span_end, self._span_id, status, error_message=error_message)
             return
+        for callback in _on_run_end:
+            try:
+                callback(self._run_id)
+            except Exception as exc:
+                print(f"glasspipe warning: {type(exc).__name__}: {exc}", file=sys.stderr)
         _safe_write(storage.write_run_end, self._run_id, status, error_message)
         _active_runs.discard(self._run_id)
         global _announced
