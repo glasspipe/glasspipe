@@ -1,159 +1,77 @@
-"""
-Live demo: customer support agent WITH GlassPipe.
+"""A small support agent, WITH GlassPipe.
 
-This is the same customer support agent, now instrumented with GlassPipe.
-The only core idea is:
+The model asks for the customer's account, the program looks it up, and the
+model's reply is printed while it is being written. Compare this file with
+live_customer_support_agent_before.py to see how little was added: an import,
+@trace on the agent, and a span() around the tool. The AI calls record themselves.
 
-1. Import trace and span.
-2. Put @trace above the main agent function.
-3. Use optional span blocks to label important steps in the waterfall.
+This makes two real, paid calls to OpenAI (well under a cent in total).
 
 Run:
-    GLASSPIPE_DB_PATH=/private/tmp/glasspipe-interview-test.db python examples/live_customer_support_agent_traced.py
+    pip install glasspipe openai
+    export OPENAI_API_KEY=your-key
+    python examples/live_customer_support_agent_traced.py
+    glasspipe dashboard
 """
-
 import json
 import os
+import sys
 
 from openai import OpenAI
 
 from glasspipe import trace, span
 
+# This model only accepts tools here when reasoning is off.
+MODEL = {"model": "gpt-6-luna", "reasoning_effort": "none"}
 
-MODEL = "gpt-4.1-mini"
+TOOLS = [{
+    "type": "function",
+    "function": {
+        "name": "look_up_account",
+        "description": "Get a customer's plan and recent charges.",
+        "parameters": {
+            "type": "object",
+            "properties": {"customer_id": {"type": "string"}},
+            "required": ["customer_id"],
+        },
+    },
+}]
 
 
-def _client() -> OpenAI:
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise RuntimeError("Set OPENAI_API_KEY before running this demo.")
-    return OpenAI()
+def look_up_account(customer_id):
+    with span("look_up_account", kind="tool") as s:
+        account = {"customer_id": customer_id, "plan": "Pro", "charges": ["$49 paid", "$49 pending"]}
+        s.record(input={"customer_id": customer_id}, output=account)
+    return account
 
 
-@trace(name="live_customer_support_agent")
-def customer_support_agent(customer_message: str) -> str:
-    with span("read_customer_message", kind="tool") as s:
-        raw_message = {
-            "source": "support inbox",
-            "message": customer_message,
-        }
-        s.record(input={"new_ticket": True}, output=raw_message)
+@trace
+def customer_support_agent(message):
+    client = OpenAI()
+    messages = [
+        {"role": "system", "content": "You are a support agent. Pending charges disappear within 2 days. Reply in under 80 words."},
+        {"role": "user", "content": message},
+    ]
 
-    with span("understand_customer_problem", kind="custom") as s:
-        customer_problem = {
-            "customer_message": customer_message,
-            "main_issue": "possible duplicate charge",
-            "emotion": "frustrated",
-            "priority": "high",
-            "goal": "explain what happened and offer the right next step",
-        }
-        s.record(input=raw_message, output=customer_problem)
+    # 1. The model reads the message and asks for the account
+    answer = client.chat.completions.create(
+        **MODEL, messages=messages, tools=TOOLS, tool_choice="required",
+    ).choices[0].message
+    messages.append(answer.model_dump(exclude_none=True))
 
-    with span("look_up_customer_account", kind="tool") as s:
-        customer_account = {
-            "customer_id": "cus_1042",
-            "plan": "Pro",
-            "monthly_price": "$49",
-            "recent_charges": [
-                {"date": "yesterday", "amount": "$49", "status": "captured"},
-                {"date": "yesterday", "amount": "$49", "status": "pending"},
-            ],
-            "support_history": "first billing complaint",
-        }
-        s.record(
-            input={"customer_id": customer_account["customer_id"]},
-            output=customer_account,
-        )
+    # 2. The program looks it up
+    for request in answer.tool_calls:
+        account = look_up_account(**json.loads(request.function.arguments))
+        messages.append({"role": "tool", "tool_call_id": request.id, "content": json.dumps(account)})
 
-    with span("check_refund_policy", kind="tool") as s:
-        refund_policy = {
-            "duplicate_pending_charge": "usually disappears automatically within 24-48 hours",
-            "captured_duplicate_charge": "refund immediately",
-            "tone_rule": "be calm, specific, and do not blame the customer",
-            "escalation_rule": "escalate if two captured charges exist",
-        }
-        s.record(
-            input={"issue": customer_problem["main_issue"], "plan": customer_account["plan"]},
-            output=refund_policy,
-        )
-
-    with span("decide_next_action", kind="custom") as s:
-        next_action = {
-            "decision": "do not refund immediately",
-            "reason": "one charge is captured and the duplicate charge is still pending",
-            "customer_next_step": "ask the customer to wait 24-48 hours and contact support if both charges settle",
-            "escalate_to_human": False,
-        }
-        s.record(
-            input={
-                "recent_charges": customer_account["recent_charges"],
-                "refund_policy": refund_policy,
-            },
-            output=next_action,
-        )
-
-    client = _client()
-
-    with span("draft_customer_reply", kind="custom") as s:
-        draft_prompt_data = {
-            "customer_problem": customer_problem,
-            "customer_account": customer_account,
-            "refund_policy": refund_policy,
-            "next_action": next_action,
-        }
-        draft = client.chat.completions.create(
-            model=MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You are a careful SaaS customer support agent.",
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        "Draft a support reply using this context. Be helpful, concrete, "
-                        "and under 130 words.\n\n"
-                        + json.dumps(draft_prompt_data, indent=2)
-                    ),
-                },
-            ],
-        ).choices[0].message.content
-        s.record(input=draft_prompt_data, output={"draft_reply": draft})
-
-    with span("quality_check_reply", kind="custom") as s:
-        quality_check = {
-            "mentions_pending_charge": "yes",
-            "explains_next_step": "yes",
-            "tone": "calm and helpful",
-            "safe_to_send": True,
-        }
-        s.record(input={"draft_reply": draft}, output=quality_check)
-
-    with span("final_customer_reply", kind="custom") as s:
-        final_prompt_data = {
-            "draft": draft,
-            "quality_check": quality_check,
-        }
-        final_reply = client.chat.completions.create(
-            model=MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": "You polish customer support replies without changing facts.",
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        "Polish this reply using the quality check.\n\n"
-                        + json.dumps(final_prompt_data, indent=2)
-                    ),
-                },
-            ],
-        ).choices[0].message.content
-        s.record(input=final_prompt_data, output={"final_reply": final_reply})
-
-    return final_reply
+    # 3. The model writes the reply, piece by piece
+    for chunk in client.chat.completions.create(**MODEL, messages=messages, stream=True):
+        if chunk.choices:
+            print(chunk.choices[0].delta.content or "", end="", flush=True)
+    print()
 
 
 if __name__ == "__main__":
-    message = "I was charged twice yesterday and I am really frustrated. Can you fix this?"
-    print(customer_support_agent(message))
+    if not os.environ.get("OPENAI_API_KEY"):
+        sys.exit("Set OPENAI_API_KEY first. This example makes real calls to OpenAI.")
+    customer_support_agent("I'm customer cus_1042. I was charged twice yesterday. Can you fix this?")
