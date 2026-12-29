@@ -269,10 +269,9 @@ Fonts:
 
 - Flat colour and square corners. No gradients, glows or `[ BRACKET ]` labels.
 - Technical, not plain (asked for 2026-12-29). The main idea: circuit wires run
-  out of the logo and carry a signal into a black "recorder" panel, where a run
-  plays back with a time ruler, a draggable marker and live counters.
-- On the black panel: AI calls cream #f8ebe1, tools #93806f, failures orange,
-  orange text #ff8a5c.
+  out of the logo and carry a signal down towards the sample dashboard.
+- Say plainly what things are ("What your dashboard looks like"). No made-up
+  stories or drama in headings; an auto-playing "recorder" was tried and dropped.
 - Motion must explain something, and must stop for people who prefer less motion.
 - Orange always comes with a word ("failed"), never colour alone.
 - Logo: packages/web/brand/. Always the full drawing with its inner lines and

@@ -19,11 +19,11 @@ def test_local_links_and_files_exist():
 
 
 def test_every_sample_step_has_details():
-    steps = set(re.findall(r'data-step="(\w+)"', (WEB / "index.html").read_text()))
-    script = (WEB / "site.js").read_text()
+    html = (WEB / "index.html").read_text()
+    steps = re.findall(r'data-step="(\w+)"', html)
     assert steps
     for step in steps:
-        assert re.search(rf"^  {step}: ", script, re.M), step
+        assert f'id="step-{step}"' in html, step
 
 
 def test_deployment_smoke_test_payload_is_accepted():
