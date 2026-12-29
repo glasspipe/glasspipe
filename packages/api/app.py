@@ -2,17 +2,17 @@
 import json
 import logging
 import os
-import random
 import secrets
 import string
 import time
 from datetime import datetime, timedelta, timezone
 
-from flask import Flask, abort, jsonify, render_template, request
+from flask import Flask, g, jsonify, render_template, request
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from models import Base, SharedTrace
+from payload import InvalidPayload, clean_payload, number, parse_dt
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 _log = logging.getLogger(__name__)
@@ -47,6 +47,9 @@ _TTL_DAYS     = int(os.environ.get("GLASSPIPE_TRACE_TTL_DAYS", "30"))
 
 _engine = create_engine(_DATABASE_URL)
 
+# Also enforced while reading, so an upload that hides its length can't slip by.
+app.config["MAX_CONTENT_LENGTH"] = _MAX_BYTES
+
 
 # ---------------------------------------------------------------------------
 # Database
@@ -73,7 +76,41 @@ def _before():
 def _after(response):
     ms = round((time.monotonic() - request._t0) * 1000, 1)
     _log.info("%s %s %s %.1fms", request.method, request.path, response.status_code, ms)
+    _add_security_headers(response)
     return response
+
+
+@app.before_request
+def _set_nonce():
+    g.csp_nonce = secrets.token_urlsafe(16)
+
+
+@app.context_processor
+def _nonce_for_templates():
+    return {"csp_nonce": g.get("csp_nonce", "")}
+
+
+def _add_security_headers(response) -> None:
+    """Second line of defence: trace content is escaped, and even if something
+    slipped through, only our own nonce-marked script may run."""
+    embeddable = request.endpoint == "view_trace_embed"
+    response.headers["Content-Security-Policy"] = "; ".join([
+        "default-src 'none'",
+        f"script-src 'nonce-{g.get('csp_nonce', '')}'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src https://fonts.gstatic.com",
+        "img-src 'self' data:",
+        "base-uri 'none'",
+        "form-action 'none'",
+        f"frame-ancestors {'*' if embeddable else chr(39) + 'none' + chr(39)}",
+    ])
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+
+
+@app.errorhandler(413)
+def _too_large(_error):
+    return jsonify({"error": f"Payload too large (max {_MAX_BYTES / (1024 * 1024):g}MB)"}), 413
 
 
 # ---------------------------------------------------------------------------
@@ -82,7 +119,7 @@ def _after(response):
 
 def _short_id(length: int = 6) -> str:
     alphabet = string.ascii_letters + string.digits
-    return "".join(random.choices(alphabet, k=length))
+    return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
 def _utcnow() -> datetime:
@@ -92,16 +129,6 @@ def _utcnow() -> datetime:
 
 def _ms(delta) -> float:
     return delta.total_seconds() * 1000
-
-
-def _parse_dt(s: str | None) -> datetime | None:
-    if not s:
-        return None
-    dt = datetime.fromisoformat(s)
-    # Normalise to naive UTC (SQLite stores naive datetimes)
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt
 
 
 def _age_string(dt: datetime) -> str:
@@ -134,22 +161,21 @@ def index():
 @app.post("/v1/share")
 def share():
     """Receive a redacted trace payload, store it, return a public URL."""
+    # Check the size first: get_json(silent=True) would hide a 413 as bad JSON.
+    request.get_data(cache=True)
+    try:
+        body = clean_payload(request.get_json(silent=True))
+    except InvalidPayload as exc:
+        return jsonify({"error": f"invalid payload: {exc}"}), 400
+
     _init_db()
-
-    # Reject oversized payloads before parsing JSON
-    if request.content_length and request.content_length > _MAX_BYTES:
-        mb = _MAX_BYTES // (1024 * 1024)
-        return jsonify({"error": f"Payload too large (max {mb}MB)"}), 413
-
-    body = request.get_json(silent=True)
-    if not body or "run" not in body:
-        return jsonify({"error": "invalid payload — expected {run, spans}"}), 400
-
     now = _utcnow()
-    share_id = _short_id()
     token = secrets.token_urlsafe(24)
 
     with _get_session() as session:
+        share_id = _short_id()
+        while session.get(SharedTrace, share_id) is not None:
+            share_id = _short_id()
         session.add(SharedTrace(
             id=share_id,
             payload=body,
@@ -195,7 +221,7 @@ def delete_trace(trace_id):
         trace = session.get(SharedTrace, trace_id)
         if trace is None:
             return jsonify({"error": "not found"}), 404
-        if not secrets.compare_digest(trace.delete_token, token):
+        if not secrets.compare_digest(trace.delete_token.encode(), token.encode()):
             return jsonify({"error": "invalid delete token"}), 403
         session.delete(trace)
         session.commit()
@@ -214,6 +240,23 @@ def _coerce_json(v):
     return v
 
 
+def _upgrade(payload):
+    """Early SDK versions sent span data under *_json names, as text."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("spans", []), list):
+        return payload
+    spans = [
+        {
+            **sp,
+            **{
+                key: _coerce_json(sp[key] if sp.get(key) is not None else sp.get(f"{key}_json"))
+                for key in ("input", "output", "metadata")
+            },
+        } if isinstance(sp, dict) else sp
+        for sp in payload.get("spans", [])
+    ]
+    return {**payload, "spans": spans}
+
+
 def _render_trace(trace_id, embed=False):
     """Shared logic for full-page and embed trace viewers."""
     with _get_session() as session:
@@ -225,18 +268,23 @@ def _render_trace(trace_id, embed=False):
         if trace_id not in _PINNED_IDS and trace.expires_at < _utcnow():
             return render_template("expired.html"), 410
 
+        try:
+            # Traces stored before uploads were validated get the same checks.
+            payload = clean_payload(_upgrade(trace.payload))
+        except InvalidPayload:
+            return render_template("404.html"), 404
+
         view_count = (trace.view_count or 0) + 1
         trace.view_count = view_count
         # Copy what the template needs before commit expires the ORM object.
-        payload = trace.payload
         trace_created_at = trace.created_at
         session.commit()
 
     run = payload["run"]
-    raw_spans = payload.get("spans", [])
+    raw_spans = payload["spans"]
 
-    run_start = _parse_dt(run.get("started_at"))
-    run_end   = _parse_dt(run.get("ended_at")) or _utcnow()
+    run_start = parse_dt(run.get("started_at"))
+    run_end   = parse_dt(run.get("ended_at")) or _utcnow()
     run_duration_ms = max(_ms(run_end - run_start), 1.0)
 
     llm_count = 0
@@ -247,8 +295,8 @@ def _render_trace(trace_id, embed=False):
 
     span_data = []
     for sp in raw_spans:
-        sp_start = _parse_dt(sp.get("started_at"))
-        sp_end   = _parse_dt(sp.get("ended_at")) or _utcnow()
+        sp_start = parse_dt(sp.get("started_at"))
+        sp_end   = parse_dt(sp.get("ended_at")) or _utcnow()
         sp_dur   = max(_ms(sp_end - sp_start), 0.0)
         offset   = max(_ms(sp_start - run_start), 0.0)
 
@@ -256,38 +304,42 @@ def _render_trace(trace_id, embed=False):
         width_pct = max(sp_dur / run_duration_ms * 100, 0.5)
         width_pct = min(width_pct, 100.0 - start_pct)
 
-        meta = _coerce_json(sp.get("metadata") or sp.get("metadata_json"))
+        meta = sp["metadata"] if isinstance(sp["metadata"], dict) else {}
+        prompt_tokens = number(meta.get("prompt_tokens"))
+        completion_tokens = number(meta.get("completion_tokens"))
+        cost_usd = number(meta.get("cost_usd"))
+        model = meta.get("model") if isinstance(meta.get("model"), str) else None
 
         span_data.append({
-            "id": sp.get("id", ""),
-            "name": sp.get("name", ""),
-            "kind": sp.get("kind", "custom"),
-            "status": sp.get("status", "ok"),
+            "id": sp["id"],
+            "name": sp["name"],
+            "kind": sp["kind"],
+            "status": sp["status"],
             "duration_ms": round(sp_dur, 1),
             "start_pct": round(start_pct, 3),
             "width_pct": round(width_pct, 3),
-            "input": _coerce_json(sp.get("input") or sp.get("input_json")),
-            "output": _coerce_json(sp.get("output") or sp.get("output_json")),
-            "metadata": meta,
+            "input": sp["input"],
+            "output": sp["output"],
+            # Missing numbers stay out, so the page doesn't show them as 0.
+            "metadata": {
+                "model": model,
+                "stream": meta.get("stream") is True,
+                **{
+                    key: number(meta[key])
+                    for key in ("prompt_tokens", "completion_tokens", "cost_usd", "latency_ms")
+                    if meta.get(key) is not None
+                },
+            } if meta else None,
         })
 
-        if sp.get("kind") == "llm":
+        if sp["kind"] == "llm":
             llm_count += 1
-            prompt_tokens = 0
-            completion_tokens = 0
-            cost_usd = 0.0
-            model = None
-            if meta:
-                model = meta.get("model")
-                prompt_tokens = meta.get("prompt_tokens", 0) or 0
-                completion_tokens = meta.get("completion_tokens", 0) or 0
-                cost_usd = meta.get("cost_usd", 0.0) or 0.0
             total_tokens += prompt_tokens + completion_tokens
             total_cost_usd += cost_usd
             if model:
                 models_set.add(model)
             cost_rows.append({
-                "name": sp.get("name", ""),
+                "name": sp["name"],
                 "model": model or "—",
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
@@ -312,13 +364,12 @@ def _render_trace(trace_id, embed=False):
         "trace_viewer.html",
         run=run,
         spans=span_data,
-        spans_json=json.dumps(spans_by_id),
+        spans_by_id=spans_by_id,
         run_duration_ms=round(run_duration_ms),
         llm_count=llm_count,
         total_tokens=total_tokens,
         total_cost_usd=total_cost_usd,
         cost_rows=cost_rows,
-        cost_rows_json=json.dumps(cost_rows),
         models_display=models_display,
         share_id=trace_id,
         share_url=f"{_BASE_URL}/t/{trace_id}",

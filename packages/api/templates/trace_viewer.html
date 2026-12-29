@@ -85,8 +85,7 @@
         {% if not embed %}
         <div>
           <span class="run-share-url mono">{{ share_url }}</span>
-          <button class="run-copy-btn mono"
-                  onclick="navigator.clipboard.writeText(window.location.href).then(()=>{this.textContent='copied';setTimeout(()=>this.textContent='copy',2000)})">
+          <button class="run-copy-btn mono" id="copy-link">
             copy
           </button>
         </div>
@@ -216,10 +215,18 @@
   {% endif %}
 
   <!-- ── Span data + click interaction ─────────────────── -->
-  <script>
-    const SPANS = {{ spans_json | safe }};
-    const COST_ROWS = {{ cost_rows_json | safe }};
+  <script nonce="{{ csp_nonce }}">
+    const SPANS = {{ spans_by_id | tojson }};
+    const COST_ROWS = {{ cost_rows | tojson }};
     let activeSpanId = null;
+
+    const copyBtn = document.getElementById('copy-link');
+    if (copyBtn) copyBtn.addEventListener('click', () => {
+      navigator.clipboard.writeText(window.location.href).then(() => {
+        copyBtn.textContent = 'copied';
+        setTimeout(() => { copyBtn.textContent = 'copy'; }, 2000);
+      });
+    });
 
     function formatCost(usd) {
       if (!usd || usd === 0) return '< 0.001¢';
@@ -231,11 +238,11 @@
     // Render cost values
     (function() {
       var runCost = document.getElementById('run-cost');
-      if (runCost) runCost.textContent = formatCost({{ total_cost_usd }});
+      if (runCost) runCost.textContent = formatCost({{ total_cost_usd | tojson }});
 
       {% if llm_count > 0 %}
       var totalEl = document.getElementById('cost-total');
-      if (totalEl) totalEl.textContent = formatCost({{ total_cost_usd }});
+      if (totalEl) totalEl.textContent = formatCost({{ total_cost_usd | tojson }});
 
       COST_ROWS.forEach(function(row, i) {
         var el = document.getElementById('cost-' + (i + 1));
@@ -249,7 +256,8 @@
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function formatJson(obj) {
@@ -278,9 +286,9 @@
 
       let html = `
         <div class="detail-header">
-          <span class="kind-dot ${kc}" style="font-size:10px">●</span>
+          <span class="kind-dot ${esc(kc)}" style="font-size:10px">●</span>
           <span class="mono">${esc(sp.name)}</span>
-          <span class="badge ${statusCls}">${esc(sp.status || 'ok')}</span>
+          <span class="badge ${esc(statusCls)}">${esc(sp.status || 'ok')}</span>
         </div>
         <dl class="detail-grid">
           <dt>kind</dt>
@@ -293,11 +301,11 @@
         if (m.model)
           html += `<dt>model</dt><dd class="mono">${esc(m.model)}</dd>`;
         if (m.prompt_tokens != null)
-          html += `<dt>tokens</dt><dd class="mono">${m.prompt_tokens} in / ${m.completion_tokens} out</dd>`;
+          html += `<dt>tokens</dt><dd class="mono">${esc(m.prompt_tokens)} in / ${esc(m.completion_tokens ?? 0)} out</dd>`;
         if (m.cost_usd != null)
           html += `<dt>cost</dt><dd class="mono">${formatCost(m.cost_usd)}</dd>`;
         if (m.latency_ms != null)
-          html += `<dt>latency</dt><dd class="mono">${m.latency_ms}ms</dd>`;
+          html += `<dt>latency</dt><dd class="mono">${esc(m.latency_ms)}ms</dd>`;
         if (m.stream)
           html += `<dt>mode</dt><dd class="mono"><span class="badge badge-stream">streaming</span></dd>`;
       }
