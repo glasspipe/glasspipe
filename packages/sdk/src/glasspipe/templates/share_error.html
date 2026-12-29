@@ -1,4 +1,6 @@
+{% from "_macros.html" import glyph %}
 <dialog class="small" aria-labelledby="dialog-title">
+  <span class="badge">{{ glyph('alert') }}</span>
   <h2 id="dialog-title">Nothing was shared</h2>
   <pre class="box">{{ error }}</pre>
   <form method="dialog" class="actions"><button class="button">Close</button></form>

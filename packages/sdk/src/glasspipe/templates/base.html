@@ -9,10 +9,13 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='favicon-32.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='pages.js') }}"></script>
+  <link rel="expect" href="#dialog" blocking="render">
   <script src="{{ url_for('static', filename='htmx.min.js') }}" defer></script>
   <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
 </head>
 <body>
+  {% include "_icons.html" %}
   <aside class="side">
     <a class="brand" href="/"><img src="{{ url_for('static', filename='logo-on-dark.svg') }}" alt="" width="36" height="35"> glasspipe</a>
     {% include "_side.html" %}
@@ -20,6 +23,12 @@
   <main>
     {% block content %}{% endblock %}
   </main>
+  <dialog class="small" id="confirm" aria-labelledby="confirm-text">
+    <span class="badge"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></span>
+    <h2 id="confirm-text"></h2>
+    <p class="soft">This can't be undone.</p>
+    <form method="dialog" class="actions"><button class="quiet" value="no">Cancel</button><button class="button danger" value="yes">Delete</button></form>
+  </dialog>
   <div id="dialog"></div>
 </body>
 </html>

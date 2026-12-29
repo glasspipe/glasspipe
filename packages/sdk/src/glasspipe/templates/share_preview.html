@@ -1,8 +1,9 @@
-{% from "_macros.html" import state, icon %}
+{% from "_macros.html" import state, icon, glyph %}
 {% macro part(label, value) %}
-{% if value is not none %}<section class="data"><h4>{{ label }}</h4><pre class="box">{{ value | redacted_json }}</pre></section>{% endif %}
+{% if value is not none %}<section class="data"><h4>{{ glyph({'What went in': 'in', 'What came out': 'out', 'Error': 'alert'}.get(label, 'more')) }}<span>{{ label }}</span></h4><pre class="box">{{ value | redacted_json }}</pre></section>{% endif %}
 {% endmacro %}
 <dialog aria-labelledby="dialog-title">
+  <span class="badge">{{ glyph('shield') }}</span>
   <h2 id="dialog-title">Review before sharing</h2>
   <p>
     {% if total_redacted %}<b>{{ total_redacted }} {{ 'secret was' if total_redacted == 1 else 'secrets were' }} hidden.</b>{% else %}<b>No secrets were found.</b>{% endif %}
@@ -23,12 +24,12 @@
     <p class="soft">This run has no steps.</p>
     {% endfor %}
     <details>
-      <summary>Everything that will be sent, including IDs and times</summary>
+      <summary>{{ glyph('down') }}Everything that will be sent, including IDs and times</summary>
       <pre>{{ payload | redacted_json }}</pre>
     </details>
   </div>
   <form method="dialog" class="actions">
     <button class="quiet">Cancel</button>
-    <button type="button" class="button" hx-post="/share/confirm/{{ run.id }}" hx-vals='{"digest": "{{ digest }}"}' hx-target="#dialog" hx-disabled-elt="this">Create public link</button>
+    <button type="button" class="button" hx-post="/share/confirm/{{ run.id }}" hx-vals='{"digest": "{{ digest }}"}' hx-target="#dialog" hx-disabled-elt="this">{{ glyph('link') }}Create public link</button>
   </form>
 </dialog>
