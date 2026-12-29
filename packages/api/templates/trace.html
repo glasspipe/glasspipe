@@ -36,7 +36,7 @@
 
 <main>
 <div class="head">
-  <span class="state {{ run.status }}">{{ icon(run.status) }}</span>
+  <span class="state {{ run.status }}">{{ icon({'ok': 'check', 'error': 'close'}.get(run.status, 'running')) }}</span>
   <div>
     <h1{% if run.name | length > 60 %} class="long"{% endif %}>{{ run.name }}</h1>
     <p class="soft">{{ 'An AI agent ran' if run.calls else 'A program ran' }} on {{ run.started | day }} at {{ run.started.strftime('%H:%M') }} UTC</p>
@@ -45,26 +45,29 @@
 
 {% if run.status == 'error' %}
 <div class="alert">
+  {{ icon('alert') }}
+  <div>
   <b>It failed{% if run.culprit %} at {{ jump(run.culprit) }}{% endif %}</b>
   {% if run.error %}<p>{{ run.error | redacted }}</p>{% endif %}
   {% if run.culprit and run.culprit.where %}<p>{{ run.culprit.where }}</p>{% endif %}
+  </div>
 </div>
 {% endif %}
 
 <ul class="story">
   {% if run.status == 'ok' %}
-  <li>{{ icon('ok') }}<span><b>It worked.</b> {{ did(run, 'It did') }}{% if run.culprit %} One step failed on the way: {{ jump(run.culprit) }}.{% endif %}</span></li>
+  <li>{{ icon('check') }}<span><b>It worked.</b> {{ did(run, 'It did') }}{% if run.culprit %} One step failed on the way: {{ jump(run.culprit) }}.{% endif %}</span></li>
   {% elif run.status == 'running' %}
   <li>{{ icon('running') }}<span><b>It was still running</b> when it was shared, so this is only the first part. {{ did(run, 'So far it did') }}</span></li>
   {% else %}
-  <li>{{ icon('clock') }}<span>{{ did(run, 'It did') }}</span></li>
+  <li>{{ icon('steps') }}<span>{{ did(run, 'It did') }}</span></li>
   {% endif %}
-  {% if run.slowest %}<li>{{ icon('slowest') }}<span>The slowest step was {{ jump(run.slowest) }}, which took {{ run.slowest.ms | duration }}.</span></li>{% endif %}
+  {% if run.slowest %}<li>{{ icon('clock') }}<span>The slowest step was {{ jump(run.slowest) }}, which took {{ run.slowest.ms | duration }}.</span></li>{% endif %}
   {% if run.calls %}
-  <li>{{ icon('cost') }}<span>{% if run.cost is none %}What it cost isn't known{% else %}It cost <b>{{ 'at least ' if run.unpriced }}{{ run.cost | cost }}</b>{% endif %} for {{ run.calls | length }} AI call{{ '' if run.calls | length == 1 else 's' }}{% if run.models %} to {{ run.models[:2] | map('short') | join(' and ') }}{% if run.models | length > 2 %} and {{ run.models | length - 2 }} more{% endif %}{% endif %}.</span></li>
+  <li>{{ icon('coin') }}<span>{% if run.cost is none %}What it cost isn't known{% else %}It cost <b>{{ 'at least ' if run.unpriced }}{{ run.cost | cost }}</b>{% endif %} for {{ run.calls | length }} AI call{{ '' if run.calls | length == 1 else 's' }}{% if run.models %} to {{ run.models[:2] | map('short') | join(' and ') }}{% if run.models | length > 2 %} and {{ run.models | length - 2 }} more{% endif %}{% endif %}.</span></li>
   {% endif %}
   {% for item in run.worth_a_look %}
-  <li class="warn">{{ icon('look') }}<span><b>Worth a look</b> at {{ jump(item.step) }}: {{ item.text[0] | lower }}{{ item.text[1:] }}</span></li>
+  <li class="warn">{{ icon(item.icon) }}<span><b>Worth a look</b> at {{ jump(item.step) }}: {{ item.text[0] | lower }}{{ item.text[1:] }}</span></li>
   {% endfor %}
 </ul>
 
@@ -75,15 +78,16 @@
 </div>
 {% if run.kinds %}
 <div class="kinds js" role="group" aria-label="Which steps to show">
-  <button type="button" data-kind="" aria-pressed="true">All <i>{{ count }}</i></button>
-  {% for kind, n in run.kinds %}<button type="button" data-kind="{{ kind }}" aria-pressed="false">{{ icon(kind) }}{{ KIND_NAMES[kind] }}{{ 's' if n != 1 }} <i>{{ n }}</i></button>{% endfor %}
+  <i class="thumb"></i>
+  <button type="button" data-kind="" aria-pressed="true">All <small>{{ count }}</small></button>
+  {% for kind, n in run.kinds %}<button type="button" data-kind="{{ kind }}" aria-pressed="false">{{ icon(kind) }}{{ KIND_NAMES[kind] }}{{ 's' if n != 1 }} <small>{{ n }}</small></button>{% endfor %}
 </div>
 {% endif %}
 <div class="sheet split">
   <div class="chart" id="chart" data-ms="{{ run.total | round }}">
     <p class="columns" aria-hidden="true"><span>Step</span><span>Start</span><span>End</span><span>Took</span></p>
     <div id="steps">
-      <span class="pick" hidden></span>
+      <i class="cursor" hidden></i>
       {% for step in run.steps %}
       <details class="step{% if step.failed and step.began_here %} failed{% elif step.marks and not step.failed %} look{% endif %}" id="step-{{ step.n }}" data-kind="{{ step.kind }}" style="--depth:{{ [step.depth, 6] | min }};--s:{{ (step.left / 100) | round(4) }};--w:{{ (step.width / 100) | round(4) }}">
         <summary>
@@ -99,12 +103,12 @@
   <aside id="details" aria-label="Step details" aria-live="polite" data-first="step-{{ run.picked.n }}"><p class="soft">Press a step to see what went in and what came out.</p></aside>
 </div>
 {% else %}
-<div class="sheet empty">{{ icon('custom') }}<h2>No steps were recorded</h2><p class="soft">We know when this run started and ended, but not what it did in between.</p></div>
+<div class="sheet empty"><span class="badge">{{ icon('steps') }}</span><h2>No steps were recorded</h2><p class="soft">We know when this run started and ended, but not what it did in between.</p></div>
 {% endif %}
 
 {% if run.calls %}
 <details class="sheet costs">
-  <summary>{{ icon('cost') }}<span><b>What each AI call cost</b></span>{{ icon('more') }}</summary>
+  <summary>{{ icon('coin') }}<span><b>What each AI call cost</b></span>{{ icon('down') }}</summary>
   <ul>
     {% for call in run.calls %}
     <li><span>{{ jump(call) }}<span class="soft">{{ call.model | short if call.model else 'Unknown model' }}. Read {{ '{:,}'.format(call.tokens_in) }} tokens and wrote {{ '{:,}'.format(call.tokens_out) }}.</span></span><b>{{ call.cost | cost }}</b></li>

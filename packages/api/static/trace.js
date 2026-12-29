@@ -6,10 +6,29 @@ const steps = all('.step');
 const wide = matchMedia('(min-width: 960px)');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
+// ---- Motion, as in the dashboard. A new press takes over from where things are now. ----
+const GLIDE = 'cubic-bezier(.22, .9, .24, 1)';
+const moving = new WeakMap();
+function move(el, from, to = {}, duration = 320, delay = 0) {
+  moving.get(el)?.cancel();
+  if (!calm.matches) moving.set(el, el.animate([from, to], { duration, delay, easing: GLIDE, fill: 'backwards' }));
+}
+const arrive = (parts) => parts.forEach((part, i) => move(part, { opacity: 0, transform: 'translateY(8px)' }, {}, 300, Math.min(i, 5) * 30));
+
+// Lets a box grow or shrink to fit its new contents
+function resizeFrom(el, before) {
+  moving.get(el)?.cancel();
+  const after = el.offsetHeight;
+  if (before !== after) move(el, { height: `${before}px`, overflow: 'clip' }, { height: `${after}px`, overflow: 'clip' }, 300);
+}
+
+const sign = (el, name) => el.querySelector('use').setAttribute('href', `#i-${name}`);
+
 // ---- Picking a step ----
 const panel = $('details');
 const hint = panel?.firstElementChild;
-const pick = document.querySelector('.pick');
+const cursor = document.querySelector('.cursor');
+const split = document.querySelector('.split');
 let picked = null; // the step in the side panel
 let inPanel = null; // its details, on loan from the step
 
@@ -20,6 +39,8 @@ function giveBack() {
 
 function select(step) {
   if (step === picked && inPanel) return;
+  const before = split.offsetHeight;
+  const first = !picked;
   giveBack();
   picked?.firstElementChild.setAttribute('aria-pressed', false);
   picked = step;
@@ -27,15 +48,24 @@ function select(step) {
   inPanel = step.querySelector('.body');
   panel.replaceChildren(inPanel);
   inPanel.scrollTop = 0;
-  movePick();
+  place();
+  if (first) return;
+  resizeFrom(split, before);
+  arrive([...inPanel.children]);
 }
 
-function movePick() {
-  pick.hidden = !wide.matches || !picked || picked.hidden;
-  if (pick.hidden) return pick.classList.remove('ready');
-  pick.style.transform = `translateY(${picked.offsetTop}px)`;
-  // Only glide from one step to another, not into place the first time
-  requestAnimationFrame(() => pick.classList.add('ready'));
+// Puts the two highlights where they belong. They glide there by themselves.
+function place() {
+  const thumb = document.querySelector('.thumb');
+  if (thumb) {
+    const on = document.querySelector('.kinds [aria-pressed=true]');
+    thumb.style.width = `${on.offsetWidth}px`;
+    thumb.style.height = `${on.offsetHeight}px`;
+    thumb.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+  }
+  if (!cursor) return;
+  cursor.hidden = !wide.matches || !picked || picked.hidden;
+  if (!cursor.hidden) cursor.style.transform = `translateY(${picked.offsetTop}px)`;
 }
 
 function fit() {
@@ -53,7 +83,7 @@ function fit() {
   if (wide.matches) return select(picked ?? $(panel.dataset.first));
   giveBack();
   panel.replaceChildren(hint);
-  movePick();
+  place();
 }
 
 function show(step) {
@@ -84,10 +114,23 @@ $('steps')?.addEventListener('keydown', (event) => {
 
 // ---- Showing one kind of step ----
 function filter(kind) {
+  const buttons = all('.kinds button');
+  if (!buttons.length || buttons.find((button) => button.dataset.kind === kind).getAttribute('aria-pressed') === 'true') return;
+  const top = (step) => step.getBoundingClientRect().top;
+  const before = new Map(steps.filter((step) => !step.hidden).map((step) => [step, top(step)]));
+  const height = split.offsetHeight;
   for (const step of steps) step.hidden = Boolean(kind) && step.dataset.kind !== kind;
-  for (const button of all('.kinds button')) button.setAttribute('aria-pressed', button.dataset.kind === kind);
-  pick.classList.remove('ready');
-  movePick();
+  for (const button of buttons) button.setAttribute('aria-pressed', button.dataset.kind === kind);
+  for (const step of steps) moving.get(step)?.cancel();
+  place();
+  resizeFrom(split, height);
+  // Only what is on screen needs to move. Steps from far away just appear.
+  const after = steps.filter((step) => !step.hidden).map((step) => [step, top(step)]);
+  for (const [step, now] of after.filter(([, now]) => now > -60 && now < innerHeight)) {
+    const old = before.get(step);
+    if (old === undefined || Math.abs(old - now) > innerHeight) move(step, { opacity: 0, transform: 'translateY(8px)' });
+    else if (old !== now) move(step, { transform: `translateY(${old - now}px)` });
+  }
 }
 
 // ---- Copying ----
@@ -97,10 +140,11 @@ async function copy(button, text) {
   try {
     await navigator.clipboard.writeText(text);
     label.textContent = 'Copied';
+    sign(button, 'check');
   } catch {
     label.textContent = "Couldn't copy";
   }
-  setTimeout(() => { label.textContent = before; }, 1800);
+  setTimeout(() => { label.textContent = before; sign(button, button.id === 'copy-link' ? 'link' : 'copy'); }, 1800);
 }
 
 document.addEventListener('click', (event) => {
@@ -140,6 +184,7 @@ function replay() {
   const letGo = () => { follow = false; };
   for (const sign of ['wheel', 'touchmove']) addEventListener(sign, letGo, { once: true, passive: true });
   chart.style.setProperty('--play', `${seconds}s`);
+  chart.classList.remove('drawing');
   chart.classList.add('playing');
   $('player').hidden = false;
 
@@ -167,6 +212,17 @@ if (calm.matches && $('replay')) $('replay').hidden = true;
 if (steps.length) {
   fit();
   wide.addEventListener('change', fit);
+  addEventListener('resize', place);
   const linked = /^#step-\d+$/.test(location.hash) && $(location.hash.slice(1));
   if (linked) show(linked);
+  if (!calm.matches) { // the bars draw themselves once, in the order the steps ran
+    $('chart').style.setProperty('--play', '.6s');
+    $('chart').classList.add('drawing');
+    setTimeout(() => $('chart').classList.remove('drawing'), 900);
+  }
+  // The font changes how wide the filter is, so only start gliding after it arrived
+  document.fonts.ready.then(() => {
+    place();
+    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.add('ready')));
+  });
 }

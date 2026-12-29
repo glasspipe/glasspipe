@@ -15,6 +15,7 @@ from payload import number, parse_dt
 
 KIND_NAMES = {"llm": "AI call", "tool": "Tool", "agent": "Agent", "custom": "Step"}
 ROLE_NAMES = {"system": "Instructions", "developer": "Instructions", "user": "User", "assistant": "AI", "tool": "Tool"}
+ROLE_ICONS = {"system": "book", "developer": "book", "user": "user", "assistant": "spark", "tool": "tool"}
 FILTER_FROM = 15  # runs with more steps than this can be filtered by kind
 
 
@@ -134,7 +135,8 @@ def messages(value) -> list[dict] | None:
             del extra["tool_calls"]
         if extra:
             parts.append({"text": pretty(extra)})
-        result.append({"who": ROLE_NAMES.get(role, role), "reply": role == "assistant", "parts": parts})
+        result.append({"who": ROLE_NAMES.get(role, role), "sign": ROLE_ICONS.get(role, "llm"),
+                       "reply": role == "assistant", "parts": parts})
     return result
 
 
@@ -175,16 +177,16 @@ def _notes(meta: dict) -> list[dict]:
     notes = []
     stop = meta.get("stop_reason")
     if stop in ("length", "max_tokens", "max_output_tokens", "model_context_window_exceeded"):
-        notes.append({"mark": "cut off", "text": "The answer was cut off because it reached its length limit."})
+        notes.append({"mark": "cut off", "icon": "cut", "text": "The answer was cut off because it reached its length limit."})
     elif stop in ("refusal", "content_filter"):
-        notes.append({"mark": "declined", "text": "The model declined to answer."})
+        notes.append({"mark": "declined", "icon": "shield", "text": "The model declined to answer."})
     if meta.get("stream_status") == "stopped_early":
-        notes.append({"mark": "stopped early", "text": "The program stopped reading before the answer was finished."})
+        notes.append({"mark": "stopped early", "icon": "stop", "text": "The program stopped reading before the answer was finished."})
     if retries := int(_known(meta, "retries") or 0):
         times = {1: "once", 2: "twice"}.get(retries, f"{retries:,} times")
-        notes.append({"mark": "retried", "text": f"It had to try again {times}."})
+        notes.append({"mark": "retried", "icon": "retry", "text": f"It had to try again {times}."})
     if cached := int(_known(meta, "cached_tokens") or 0):
-        notes.append({"icon": "cost", "text": f"{cached:,} of the tokens it read came from the cache, which is cheaper."})
+        notes.append({"icon": "bolt", "text": f"{cached:,} of the tokens it read came from the cache, which is cheaper."})
     if (first := _known(meta, "time_to_first_token_ms")) is not None:
         notes.append({"icon": "clock", "text": f"The first words arrived after {duration(first)}."})
     return notes
@@ -298,7 +300,7 @@ def build(payload: dict) -> dict:
         warnings = [note for note in step["notes"] if note.get("mark")]
         step["marks"] += [note["mark"] for note in warnings]
         if warnings:
-            worth_a_look.append({"step": step, "text": warnings[0]["text"]})
+            worth_a_look.append({"step": step, **warnings[0]})
 
     calls = [s for s in steps if s["kind"] == "llm"]
     prices = [s["cost"] for s in calls if s["cost"] is not None]

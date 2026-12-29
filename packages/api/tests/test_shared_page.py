@@ -190,6 +190,15 @@ def test_files_the_pages_use_exist():
     assert set(re.findall(r'href="#(i-[^"]+)"', html)) <= drawn
 
 
+def test_icons_are_the_dashboards():
+    ours = (API / "templates" / "_macros.html").read_text()
+    theirs = (API.parent / "sdk" / "src" / "glasspipe" / "templates" / "_icons.html").read_text()
+    drawings = re.findall(r"^    '(\w+)': .*$", ours, re.M)
+    assert len(drawings) > 20
+    for line in re.findall(r"^    '\w+': .*$", ours, re.M):
+        assert "'running'" in line or line in theirs
+
+
 def test_unknown_addresses_for_programs_answer_in_json():
     resp = app.test_client().get("/v1/nothing")
     assert resp.status_code == 404 and resp.get_json() == {"error": "not found"}
