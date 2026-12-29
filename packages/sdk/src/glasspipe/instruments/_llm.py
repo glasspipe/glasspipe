@@ -107,6 +107,32 @@ def tool_call(name, arguments, call_id=None, by_provider: bool = False) -> dict:
     return call
 
 
+# Settings worth keeping: they change the answer, its length or its price.
+# Only these are saved, so keys and personal details in a request never are.
+_SETTINGS = (
+    "temperature", "top_p", "top_k", "max_tokens", "max_completion_tokens", "max_output_tokens",
+    "reasoning_effort", "reasoning", "thinking", "output_config", "verbosity", "seed", "stop",
+    "stop_sequences", "n", "frequency_penalty", "presence_penalty", "tool_choice", "parallel_tool_calls",
+    "service_tier", "speed",
+)
+
+
+def _is_set(value) -> bool:
+    # The clients mark an option that was left out with one of these objects.
+    return value is not None and type(value).__name__ not in ("NotGiven", "Omit")
+
+
+def _settings(kwargs: dict) -> dict:
+    settings = {key: kwargs[key] for key in _SETTINGS if _is_set(kwargs.get(key))}
+    names = [
+        words(tool, "name") or words(tool, "function", "name") or words(tool, "custom", "name") or words(tool, "type")
+        for tool in items(kwargs, "tools")
+    ]
+    if any(names):
+        settings["tools"] = [name for name in names if name]
+    return settings
+
+
 # --- one recorded call -----------------------------------------------------
 
 class Call:
@@ -118,6 +144,8 @@ class Call:
         extra = _quietly(reader.also_send, client, kwargs) if _raw_kind(kwargs) is None else None
         self.asked_for_usage = bool(extra)
         self.to_send = {**kwargs, **extra} if extra else kwargs
+        self.settings = _quietly(_settings, kwargs)
+        self.retries = 0
         self.is_stream = bool(kwargs.get("stream"))
         self.span_id = _new_id()
         self.run_id = _current_run_id.get()
@@ -147,6 +175,7 @@ class Call:
 
         reply = Reply()  # saved empty if the real one cannot be read
         followed = False
+        self._retries_from(response)
         try:
             response = _open_raw_response(self.kwargs, response)
             if self.is_stream:
@@ -158,7 +187,28 @@ class Call:
                 self.save(reply)
 
     def failed(self, exc: BaseException) -> None:
-        self.save(Reply(), *_outcome(exc))
+        self._retries_from(getattr(exc, "response", None))
+        self.save(Reply(), *_outcome(exc), details=self.error_details(exc))
+
+    @staticmethod
+    def error_details(exc: BaseException) -> dict:
+        return {"error_type": type(exc).__name__, "error_status": count(exc, "status_code")}
+
+    def _retries_from(self, response) -> None:
+        """Older clients do not let us count retries as they happen, but note
+        the number on the request itself."""
+        if self.retries:
+            return
+        try:
+            for source in (response, get(response, "response"), get(response, "http_response")):
+                headers = get(source, "request", "headers")
+                noted = get(headers, "get") if not isinstance(headers, dict) else headers.get
+                value = noted("x-stainless-retry-count") if callable(noted) else None
+                if isinstance(value, str) and value.isdigit():
+                    self.retries = int(value)
+                    return
+        except Exception:
+            pass  # only a detail, never worth a warning
 
     def save(
         self, reply: Reply, status: str = "ok", error_message: str | None = None,
@@ -178,9 +228,13 @@ class Call:
         if self.is_stream:
             metadata["stream"] = True
         metadata.update({k: v for k, v in (details or {}).items() if v is not None})
-        for key in ("cached_tokens", "cache_write_tokens"):
+        for key in ("stop_reason", "cached_tokens", "cache_write_tokens", "reasoning_tokens"):
             if getattr(reply, key):
                 metadata[key] = getattr(reply, key)
+        if self.retries:
+            metadata["retries"] = self.retries
+        if self.settings:
+            metadata["settings"] = self.settings
         if reply.service_tier not in (None, "default", "standard", "auto"):
             metadata["service_tier"] = reply.service_tier
         _safe_write(
@@ -333,6 +387,25 @@ def install(plan) -> list[tuple]:
         setattr(owner, method, wrap(original, reader))
         replaced.append((owner, method, original))
     return replaced
+
+
+def count_retries(package: str, replaced: list[tuple]) -> None:
+    """The clients quietly try again after some errors, which makes a call slow
+    without saying why. Count those attempts where the client waits for them."""
+
+    def counting(original, _reader):
+        @functools.wraps(original)
+        def wrapper(self, *args, **kwargs):
+            call = _current_call.get()
+            if call is not None:
+                call.retries += 1
+            return original(self, *args, **kwargs)
+        return wrapper
+
+    replaced += install([
+        (f"{package}._base_client", class_name, "_sleep_for_retry", counting, None)
+        for class_name in ("SyncAPIClient", "AsyncAPIClient")
+    ])
 
 
 def uninstall(replaced: list[tuple]) -> None:

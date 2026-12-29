@@ -252,3 +252,22 @@ def test_anthropic_answers_and_streams(db, anthropic):
     in_run(work)
     in_run(later)
     check(db, 10)
+
+
+def test_openai_retries_and_refusals(db, openai):
+    client, async_client = openai
+
+    async def later():
+        await async_client.chat.completions.create(model="flaky", messages=ASK)
+
+    def refused():
+        with pytest.raises(Exception, match="no such model"):
+            client.chat.completions.create(model="refused", messages=ASK)
+
+    in_run(lambda: client.chat.completions.create(model="flaky", messages=ASK))
+    in_run(later)
+    in_run(lambda: list(client.chat.completions.create(model="flaky", messages=ASK, stream=True)))
+    in_run(refused)
+    found = [s["metadata"] for s in db.spans if s["kind"] == "llm"]
+    assert [m.get("retries") for m in found] == [1, 1, 1, None]
+    assert (found[3]["error_type"], found[3]["error_status"]) == ("BadRequestError", 400)

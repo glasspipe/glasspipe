@@ -96,6 +96,35 @@ def _outcome(exc: BaseException | None) -> tuple[str, str | None]:
     return "error", message or type(exc).__name__
 
 
+def _is_users_code(filename: str) -> bool:
+    return not (
+        filename.startswith((_OWN_FOLDER, _PYTHON_FOLDER, "<"))
+        or "site-packages" in filename or "dist-packages" in filename
+    )
+
+
+_OWN_FOLDER = os.path.dirname(os.path.abspath(__file__)) + os.sep
+_PYTHON_FOLDER = os.path.dirname(os.path.abspath(os.__file__)) + os.sep
+
+
+def _error_details(exc: BaseException | None) -> dict | None:
+    """What kind of error it was, and the last line of the user's own code it
+    passed through. Only the file's name is kept, not the folders it is in."""
+    if _outcome(exc)[0] == "ok":
+        return None
+    details = {"error_type": type(exc).__name__}
+    try:
+        tb = exc.__traceback__
+        while tb is not None:
+            code = tb.tb_frame.f_code
+            if _is_users_code(code.co_filename):
+                details["error_at"] = f"{os.path.basename(code.co_filename)}:{tb.tb_lineno} in {code.co_name}"
+            tb = tb.tb_next
+    except Exception:
+        pass
+    return details
+
+
 # ---------------------------------------------------------------------------
 # @trace decorator
 # ---------------------------------------------------------------------------
@@ -114,6 +143,9 @@ def trace(fn=None, *, name: str | None = None, version: str | None = None):
 
     # Called as @trace (no parentheses)
     return _make_wrapper(fn, name or fn.__name__, version=version)
+
+
+_OK = ("ok", None, None)
 
 
 class _Recording:
@@ -152,16 +184,16 @@ class _Recording:
         _current_run_id.set(self._outside[0])
         _current_span_id.set(self._outside[1])
 
-    def finish(self, status: str, error_message: str | None) -> None:
+    def finish(self, status: str, error_message: str | None, details: dict | None) -> None:
         if not self._is_run:
-            _safe_write(storage.write_span_end, self._span_id, status, error_message=error_message)
+            _safe_write(storage.write_span_end, self._span_id, status, metadata=details, error_message=error_message)
             return
         for callback in _on_run_end:
             try:
                 callback(self._run_id)
             except Exception as exc:
                 print(f"glasspipe warning: {type(exc).__name__}: {exc}", file=sys.stderr)
-        _safe_write(storage.write_run_end, self._run_id, status, error_message)
+        _safe_write(storage.write_run_end, self._run_id, status, error_message, details)
         _active_runs.discard(self._run_id)
         global _announced
         if not _announced and status == "ok":
@@ -182,12 +214,12 @@ def _make_wrapper(fn, run_name: str, version: str | None = None):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         recording = _Recording(run_name, version)
-        outcome = _outcome(None)
+        outcome = _OK
         recording.enter()
         try:
             return fn(*args, **kwargs)
         except BaseException as exc:
-            outcome = _outcome(exc)
+            outcome = *_outcome(exc), _error_details(exc)
             raise
         finally:
             recording.leave()
@@ -200,12 +232,12 @@ def _wrap_async(fn, run_name, version):
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
         recording = _Recording(run_name, version)
-        outcome = _outcome(None)
+        outcome = _OK
         recording.enter()
         try:
             return await fn(*args, **kwargs)
         except BaseException as exc:
-            outcome = _outcome(exc)
+            outcome = *_outcome(exc), _error_details(exc)
             raise
         finally:
             recording.leave()
@@ -228,7 +260,7 @@ def _wrap_generator(fn, run_name, version):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         recording = _Recording(run_name, version)
-        outcome = _outcome(None)
+        outcome = _OK
         try:
             generator = fn(*args, **kwargs)
             resume, value = generator.send, None
@@ -245,7 +277,7 @@ def _wrap_generator(fn, run_name, version):
                 except BaseException as exc:
                     resume, value = generator.throw, exc
         except BaseException as exc:
-            outcome = _outcome(exc)
+            outcome = *_outcome(exc), _error_details(exc)
             raise
         finally:
             recording.finish(*outcome)
@@ -264,7 +296,7 @@ def _wrap_async_generator(fn, run_name, version):
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
         recording = _Recording(run_name, version)
-        outcome = _outcome(None)
+        outcome = _OK
         try:
             generator = fn(*args, **kwargs)
             resume, value = generator.asend, None
@@ -281,7 +313,7 @@ def _wrap_async_generator(fn, run_name, version):
                 except BaseException as exc:
                     resume, value = generator.athrow, exc
         except BaseException as exc:
-            outcome = _outcome(exc)
+            outcome = *_outcome(exc), _error_details(exc)
             raise
         finally:
             recording.finish(*outcome)
@@ -340,13 +372,18 @@ class SpanContext:
     def __exit__(self, exc_type, exc_val, exc_tb) -> bool:
         _current_span_id.set(self._parent_span_id)
         status, error_message = _outcome(exc_val)
+        metadata, details = self._metadata, _error_details(exc_val)
+        if details:
+            if metadata is not None and not isinstance(metadata, dict):
+                metadata = {"value": metadata}  # as storage would, to make room
+            metadata = {**details, **(metadata or {})}
         _safe_write(
             storage.write_span_end,
             self._span_id,
             status,
             self._input,
             self._output,
-            self._metadata,
+            metadata,
             error_message,
         )
         return False  # never suppress exceptions

@@ -64,11 +64,12 @@ class Watch:
             how = "failed"
         elif how == "stopped_early" and self.collector.finished:
             how = "completed"  # the program had the whole answer and stopped listening
+        errors = self.call.error_details(exc) if exc is not None else {}
         self.call.save(
             reply, *_outcome(exc),
             ended_at=self.last_event,
             latency_ms=self.last_event_ms,
-            details={"stream_status": how, "time_to_first_token_ms": self.first_token_ms},
+            details={"stream_status": how, "time_to_first_token_ms": self.first_token_ms, **errors},
         )
 
 

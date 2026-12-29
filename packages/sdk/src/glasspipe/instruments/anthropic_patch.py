@@ -1,7 +1,7 @@
 """Records calls made with the Anthropic client: Messages, including beta."""
 from glasspipe import pricing
 from glasspipe.instruments._llm import (
-    Reply, count, get, install, items, record_async, record_stream_helper, record_sync, tool_call,
+    Reply, count, count_retries, get, install, items, record_async, record_stream_helper, record_sync, tool_call,
     uninstall, words,
 )
 
@@ -155,7 +155,10 @@ _original: list[tuple] | None = None  # what patch() replaced
 def patch() -> None:
     global _original
     if _original is None:
-        _original = install(_PLAN) or None
+        replaced = install(_PLAN)
+        if replaced:
+            count_retries("anthropic", replaced)
+            _original = replaced
 
 
 def unpatch() -> None:

@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 from glasspipe import pricing
 from glasspipe.instruments._llm import (
-    Reply, count, get, install, items, record_async, record_sync, tool_call, uninstall, words,
+    Reply, count, count_retries, get, install, items, record_async, record_sync, tool_call, uninstall, words,
 )
 
 # The dashboard still imports these two names. Prices live in glasspipe.pricing.
@@ -280,7 +280,10 @@ _original: list[tuple] | None = None  # what patch() replaced
 def patch() -> None:
     global _original
     if _original is None:
-        _original = install(_PLAN) or None
+        replaced = install(_PLAN)
+        if replaced:
+            count_retries("openai", replaced)
+            _original = replaced
 
 
 def unpatch() -> None:
