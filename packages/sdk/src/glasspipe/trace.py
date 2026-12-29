@@ -1,6 +1,7 @@
 """@trace decorator and span() context manager."""
 import asyncio
 import functools
+import inspect
 import os
 import sys
 import threading
@@ -161,6 +162,15 @@ class _Recording:
 
 
 def _make_wrapper(fn, run_name: str, version: str | None = None):
+    # Each kind of function gets a wrapper of the same kind, so that code which
+    # checks (web frameworks do) still sees an async function or a generator.
+    if inspect.isasyncgenfunction(fn):
+        return _wrap_async_generator(fn, run_name, version)
+    if inspect.iscoroutinefunction(fn):
+        return _wrap_async(fn, run_name, version)
+    if inspect.isgeneratorfunction(fn):
+        return _wrap_generator(fn, run_name, version)
+
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         recording = _Recording(run_name, version)
@@ -173,6 +183,99 @@ def _make_wrapper(fn, run_name: str, version: str | None = None):
             raise
         finally:
             recording.leave()
+            recording.finish(*outcome)
+
+    return wrapper
+
+
+def _wrap_async(fn, run_name, version):
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        recording = _Recording(run_name, version)
+        outcome = _outcome(None)
+        recording.enter()
+        try:
+            return await fn(*args, **kwargs)
+        except BaseException as exc:
+            outcome = _outcome(exc)
+            raise
+        finally:
+            recording.leave()
+            recording.finish(*outcome)
+
+    return wrapper
+
+
+# A generator pauses at every yield and gives control back to its caller, who is
+# not part of the run. So the run is switched on only while the generator works.
+
+def _wrap_generator(fn, run_name, version):
+    def step(recording, resume, value):
+        recording.enter()
+        try:
+            return resume(value)
+        finally:
+            recording.leave()
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        recording = _Recording(run_name, version)
+        outcome = _outcome(None)
+        try:
+            generator = fn(*args, **kwargs)
+            resume, value = generator.send, None
+            while True:
+                try:
+                    item = step(recording, resume, value)
+                except StopIteration as stop:
+                    return stop.value
+                try:
+                    resume, value = generator.send, (yield item)
+                except GeneratorExit:
+                    step(recording, lambda _: generator.close(), None)
+                    raise
+                except BaseException as exc:
+                    resume, value = generator.throw, exc
+        except BaseException as exc:
+            outcome = _outcome(exc)
+            raise
+        finally:
+            recording.finish(*outcome)
+
+    return wrapper
+
+
+def _wrap_async_generator(fn, run_name, version):
+    async def step(recording, resume, value):
+        recording.enter()
+        try:
+            return await resume(value)
+        finally:
+            recording.leave()
+
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        recording = _Recording(run_name, version)
+        outcome = _outcome(None)
+        try:
+            generator = fn(*args, **kwargs)
+            resume, value = generator.asend, None
+            while True:
+                try:
+                    item = await step(recording, resume, value)
+                except StopAsyncIteration:
+                    return
+                try:
+                    resume, value = generator.asend, (yield item)
+                except GeneratorExit:
+                    await step(recording, lambda _: generator.aclose(), None)
+                    raise
+                except BaseException as exc:
+                    resume, value = generator.athrow, exc
+        except BaseException as exc:
+            outcome = _outcome(exc)
+            raise
+        finally:
             recording.finish(*outcome)
 
     return wrapper
@@ -239,6 +342,12 @@ class SpanContext:
             error_message,
         )
         return False  # never suppress exceptions
+
+    async def __aenter__(self) -> "SpanContext":
+        return self.__enter__()
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> bool:
+        return self.__exit__(exc_type, exc_val, exc_tb)
 
 
 def span(name: str, kind: str = "custom") -> SpanContext:
