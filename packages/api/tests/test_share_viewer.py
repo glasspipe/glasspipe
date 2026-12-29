@@ -21,4 +21,4 @@ def test_shared_trace_renders_public_viewer():
 
     assert viewer.status_code == 200
     assert embed.status_code == 200
-    assert f"TRACE-{trace_id}".encode() in viewer.data
+    assert b"cv_demo" in viewer.data and b"No steps were recorded" in viewer.data

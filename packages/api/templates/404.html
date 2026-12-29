@@ -1,41 +1,7 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Trace not found — GlassPipe</title>
-  <meta name="description" content="This trace link doesn't point to an existing trace.">
-  <meta property="og:title" content="Trace not found — GlassPipe">
-  <meta property="og:description" content="This trace link doesn't point to an existing trace.">
-  <meta property="og:image" content="https://glasspipe.dev/og-image.jpg">
-  <meta property="og:type" content="website">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://glasspipe.dev/og-image.jpg">
-  <meta name="twitter:title" content="Trace not found — GlassPipe">
-  <meta name="twitter:description" content="This trace link doesn't point to an existing trace.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
-  <link rel="stylesheet" href="/static/404.css">
-</head>
-<body>
-  <header class="topbar">
-    <a class="topbar-logo" href="https://glasspipe.dev/" target="_blank" rel="noopener">
-      <img src="/static/logo.png" alt="" class="topbar-logo-img"><span class="topbar-text">glass<span class="accent">pipe</span></span>
-    </a>
-  </header>
-  <main>
-    <div class="error-card">
-      <div class="error-code">404</div>
-      <h1 class="error-title">Trace not found</h1>
-      <p class="error-body">
-        This link doesn't point to an existing trace.
-        It may have been mistyped, or never created.
-      </p>
-      <a class="cta" href="https://glasspipe.dev/" target="_blank" rel="noopener">
-        Create your own trace →
-      </a>
-    </div>
-  </main>
-</body>
-</html>
+{% extends "notice.html" %}
+{% block title %}There is no run at this link{% endblock %}
+{% block icon %}<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>{% endblock %}
+{% block text %}
+<p>The link may have been mistyped, or the person who shared the run has deleted it.</p>
+<p>Check the link, or ask them to share it again.</p>
+{% endblock %}

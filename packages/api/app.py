@@ -8,18 +8,20 @@ import string
 import time
 from datetime import datetime, timedelta, timezone
 
-from flask import Flask, g, jsonify, render_template, request
+from flask import Flask, Response, g, jsonify, render_template, request
 from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 
+import viewer
 from database import DatabaseUnavailable, get_session as _get_session
 from models import SharedTrace
-from payload import InvalidPayload, clean_payload, number, parse_dt
+from payload import InvalidPayload, clean_payload
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 _log = logging.getLogger(__name__)
 
 app = Flask(__name__)
+viewer.register(app)
 
 # ---------------------------------------------------------------------------
 # Config from environment
@@ -88,6 +90,13 @@ def _too_large(_error):
     return jsonify({"error": f"Payload too large (max {_MAX_BYTES / (1024 * 1024):g}MB)"}), 413
 
 
+@app.errorhandler(404)
+def _no_such_page(_error):
+    if request.path.startswith("/t/"):
+        return render_template("404.html"), 404
+    return jsonify({"error": "not found"}), 404
+
+
 @app.errorhandler(SQLAlchemyError)
 @app.errorhandler(DatabaseUnavailable)
 def _database_down(error):
@@ -141,21 +150,10 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _ms(delta) -> float:
-    return delta.total_seconds() * 1000
-
-
-def _age_string(dt: datetime) -> str:
-    delta = _utcnow() - dt
-    if delta.days >= 1:
-        return f"{delta.days}d ago"
-    hours = delta.seconds // 3600
-    if hours >= 1:
-        return f"{hours}h ago"
-    minutes = delta.seconds // 60
-    if minutes >= 1:
-        return f"{minutes}m ago"
-    return "just now"
+def _page(template: str, **context) -> Response:
+    # Uploads can hold half of an emoji, which is valid JSON but can't be sent as a page.
+    html = render_template(template, **context).encode("utf-8", "replace")
+    return Response(html, mimetype="text/html")
 
 
 # ---------------------------------------------------------------------------
@@ -184,6 +182,8 @@ def share():
         body = clean_payload(request.get_json(silent=True))
     except InvalidPayload as exc:
         return jsonify({"error": f"invalid payload: {exc}"}), 400
+    except RecursionError:
+        return jsonify({"error": "invalid payload: values are nested too deeply"}), 400
 
     now = _utcnow()
     token = secrets.token_urlsafe(24)
@@ -291,104 +291,16 @@ def _render_trace(trace_id, embed=False):
             return render_template("404.html"), 404
 
         # Copy what the template needs before commit expires the ORM object.
-        trace_created_at = trace.created_at
+        trace_created_at, trace_expires_at = trace.created_at, trace.expires_at
         view_count = _count_view(session, trace_id, trace.view_count)
 
-    run = payload["run"]
-    raw_spans = payload["spans"]
-
-    run_start = parse_dt(run.get("started_at"))
-    run_end   = parse_dt(run.get("ended_at")) or _utcnow()
-    run_duration_ms = max(_ms(run_end - run_start), 1.0)
-
-    llm_count = 0
-    total_tokens = 0
-    total_cost_usd = 0.0
-    models_set = set()
-    cost_rows = []
-
-    span_data = []
-    for sp in raw_spans:
-        sp_start = parse_dt(sp.get("started_at"))
-        sp_end   = parse_dt(sp.get("ended_at")) or _utcnow()
-        sp_dur   = max(_ms(sp_end - sp_start), 0.0)
-        offset   = max(_ms(sp_start - run_start), 0.0)
-
-        start_pct = min(offset / run_duration_ms * 100, 99.0)
-        width_pct = max(sp_dur / run_duration_ms * 100, 0.5)
-        width_pct = min(width_pct, 100.0 - start_pct)
-
-        meta = sp["metadata"] if isinstance(sp["metadata"], dict) else {}
-        prompt_tokens = number(meta.get("prompt_tokens"))
-        completion_tokens = number(meta.get("completion_tokens"))
-        cost_usd = number(meta.get("cost_usd"))
-        model = meta.get("model") if isinstance(meta.get("model"), str) else None
-
-        span_data.append({
-            "id": sp["id"],
-            "name": sp["name"],
-            "kind": sp["kind"],
-            "status": sp["status"],
-            "duration_ms": round(sp_dur, 1),
-            "start_pct": round(start_pct, 3),
-            "width_pct": round(width_pct, 3),
-            "input": sp["input"],
-            "output": sp["output"],
-            # Missing numbers stay out, so the page doesn't show them as 0.
-            "metadata": {
-                "model": model,
-                "stream": meta.get("stream") is True,
-                **{
-                    key: number(meta[key])
-                    for key in ("prompt_tokens", "completion_tokens", "cost_usd", "latency_ms")
-                    if meta.get(key) is not None
-                },
-            } if meta else None,
-        })
-
-        if sp["kind"] == "llm":
-            llm_count += 1
-            total_tokens += prompt_tokens + completion_tokens
-            total_cost_usd += cost_usd
-            if model:
-                models_set.add(model)
-            cost_rows.append({
-                "name": sp["name"],
-                "model": model or "—",
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                "duration_ms": round(sp_dur, 1),
-                "cost_usd": cost_usd,
-            })
-
-    cost_rows.sort(key=lambda r: r["cost_usd"], reverse=True)
-
-    spans_by_id = {sp["id"]: sp for sp in span_data}
-
-    if len(models_set) == 1:
-        models_display = models_set.pop()
-    elif len(models_set) > 1:
-        models_display = f"{len(models_set)} models"
-    else:
-        models_display = None
-
-    created_at_date = trace_created_at.strftime("%b %d, %Y")
-
-    return render_template(
-        "trace_viewer.html",
-        run=run,
-        spans=span_data,
-        spans_by_id=spans_by_id,
-        run_duration_ms=round(run_duration_ms),
-        llm_count=llm_count,
-        total_tokens=total_tokens,
-        total_cost_usd=total_cost_usd,
-        cost_rows=cost_rows,
-        models_display=models_display,
-        share_id=trace_id,
+    pinned = trace_id in _PINNED_IDS
+    return _page(
+        "trace.html",
+        run=viewer.build(payload),
         share_url=f"{_BASE_URL}/t/{trace_id}",
-        shared_ago=_age_string(trace_created_at),
-        created_at_date=created_at_date,
+        shared_at=trace_created_at,
+        expires_at=None if pinned else trace_expires_at,
         view_count=view_count,
         embed=embed,
     )

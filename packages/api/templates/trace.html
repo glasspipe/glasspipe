@@ -1,0 +1,132 @@
+{% from "_macros.html" import icon, drawings, jump, step_details %}
+{% macro did(run, start) %}
+{% set n = run.steps | length %}
+{% if n %}{{ start }} <b>{{ n }} step{{ '' if n == 1 else 's' }}</b> in <b>{{ run.took | duration }}</b>.{% else %}It took <b>{{ run.took | duration }}</b>.{% endif %}
+{% endmacro %}
+{% set count = run.steps | length %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b1512">
+  <title>{{ run.name | short }} | GlassPipe</title>
+  <meta name="description" content="{{ run.summary }}">
+  <meta property="og:title" content="{{ run.name | short }}">
+  <meta property="og:description" content="{{ run.summary }}">
+  <meta property="og:image" content="https://glasspipe.dev/og-image.jpg">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <noscript><style>.js, #details { display: none !important; } .split { grid-template-columns: minmax(0, 1fr) !important; }</style></noscript>
+  <script nonce="{{ csp_nonce }}" src="/static/trace.js" defer></script>
+</head>
+<body{% if embed %} class="embed"{% endif %}>
+{{ drawings() }}
+{% if not embed %}
+<header class="top">
+  <a class="brand" href="https://glasspipe.dev/">{% include "_logo.html" %}<span>GlassPipe</span></a>
+  <button type="button" class="js" id="copy-link">{{ icon('link') }}<span>Copy link</span></button>
+</header>
+{% endif %}
+
+<main>
+<div class="head">
+  <span class="state {{ run.status }}">{{ icon(run.status) }}</span>
+  <div>
+    <h1{% if run.name | length > 60 %} class="long"{% endif %}>{{ run.name }}</h1>
+    <p class="soft">{{ 'An AI agent ran' if run.calls else 'A program ran' }} on {{ run.started | day }} at {{ run.started.strftime('%H:%M') }} UTC</p>
+  </div>
+</div>
+
+{% if run.status == 'error' %}
+<div class="alert">
+  <b>It failed{% if run.culprit %} at {{ jump(run.culprit) }}{% endif %}</b>
+  {% if run.error %}<p>{{ run.error | redacted }}</p>{% endif %}
+  {% if run.culprit and run.culprit.where %}<p>{{ run.culprit.where }}</p>{% endif %}
+</div>
+{% endif %}
+
+<ul class="story">
+  {% if run.status == 'ok' %}
+  <li>{{ icon('ok') }}<span><b>It worked.</b> {{ did(run, 'It did') }}{% if run.culprit %} One step failed on the way: {{ jump(run.culprit) }}.{% endif %}</span></li>
+  {% elif run.status == 'running' %}
+  <li>{{ icon('running') }}<span><b>It was still running</b> when it was shared, so this is only the first part. {{ did(run, 'So far it did') }}</span></li>
+  {% else %}
+  <li>{{ icon('clock') }}<span>{{ did(run, 'It did') }}</span></li>
+  {% endif %}
+  {% if run.slowest %}<li>{{ icon('slowest') }}<span>The slowest step was {{ jump(run.slowest) }}, which took {{ run.slowest.ms | duration }}.</span></li>{% endif %}
+  {% if run.calls %}
+  <li>{{ icon('cost') }}<span>{% if run.cost is none %}What it cost isn't known{% else %}It cost <b>{{ 'at least ' if run.unpriced }}{{ run.cost | cost }}</b>{% endif %} for {{ run.calls | length }} AI call{{ '' if run.calls | length == 1 else 's' }}{% if run.models %} to {{ run.models[:2] | map('short') | join(' and ') }}{% if run.models | length > 2 %} and {{ run.models | length - 2 }} more{% endif %}{% endif %}.</span></li>
+  {% endif %}
+  {% for item in run.worth_a_look %}
+  <li class="warn">{{ icon('look') }}<span><b>Worth a look</b> at {{ jump(item.step) }}: {{ item.text[0] | lower }}{{ item.text[1:] }}</span></li>
+  {% endfor %}
+</ul>
+
+{% if run.steps %}
+<div class="bar">
+  <h2>What it did, step by step</h2>
+  {% if run.status != 'running' and count > 1 %}<button type="button" class="quiet js" id="replay">{{ icon('play') }}<span>Replay</span></button>{% endif %}
+</div>
+{% if run.kinds %}
+<div class="kinds js" role="group" aria-label="Which steps to show">
+  <button type="button" data-kind="" aria-pressed="true">All <i>{{ count }}</i></button>
+  {% for kind, n in run.kinds %}<button type="button" data-kind="{{ kind }}" aria-pressed="false">{{ icon(kind) }}{{ KIND_NAMES[kind] }}{{ 's' if n != 1 }} <i>{{ n }}</i></button>{% endfor %}
+</div>
+{% endif %}
+<div class="sheet split">
+  <div class="chart" id="chart" data-ms="{{ run.total | round }}">
+    <p class="columns" aria-hidden="true"><span>Step</span><span>Start</span><span>End</span><span>Took</span></p>
+    <div id="steps">
+      <span class="pick" hidden></span>
+      {% for step in run.steps %}
+      <details class="step{% if step.failed and step.began_here %} failed{% elif step.marks and not step.failed %} look{% endif %}" id="step-{{ step.n }}" data-kind="{{ step.kind }}" style="--depth:{{ [step.depth, 6] | min }};--s:{{ (step.left / 100) | round(4) }};--w:{{ (step.width / 100) | round(4) }}">
+        <summary>
+          <span class="what">{{ icon(step.kind) }}<span class="hidden">{{ KIND_NAMES[step.kind] }}: </span><span class="name">{{ step.name }}</span>{% if step.marks %}<em>{{ step.marks | join(', ') }}</em>{% elif step.unfinished %}<em class="soft">not finished</em>{% endif %}</span>
+          <span class="track"><i style="left:{{ step.left }}%;width:{{ step.width }}%"></i></span>
+          <span class="took">{{ step.ms | duration if not step.unfinished }}</span>
+        </summary>
+        <div class="body">{{ step_details(step) }}</div>
+      </details>
+      {% endfor %}
+    </div>
+  </div>
+  <aside id="details" aria-label="Step details" aria-live="polite" data-first="step-{{ run.picked.n }}"><p class="soft">Press a step to see what went in and what came out.</p></aside>
+</div>
+{% else %}
+<div class="sheet empty">{{ icon('custom') }}<h2>No steps were recorded</h2><p class="soft">We know when this run started and ended, but not what it did in between.</p></div>
+{% endif %}
+
+{% if run.calls %}
+<details class="sheet costs">
+  <summary>{{ icon('cost') }}<span><b>What each AI call cost</b></span>{{ icon('more') }}</summary>
+  <ul>
+    {% for call in run.calls %}
+    <li><span>{{ jump(call) }}<span class="soft">{{ call.model | short if call.model else 'Unknown model' }}. Read {{ '{:,}'.format(call.tokens_in) }} tokens and wrote {{ '{:,}'.format(call.tokens_out) }}.</span></span><b>{{ call.cost | cost }}</b></li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
+</main>
+
+<footer>
+  {% if embed %}
+  <p><a href="{{ share_url }}" target="_blank" rel="noopener">Open the full page</a></p>
+  {% else %}
+  <p>Shared on {{ shared_at | day }} and opened {{ {0: 'never', 1: 'once', 2: 'twice'}.get(view_count, '{:,} times'.format(view_count)) }}. {% if expires_at %}This link works until {{ expires_at | day }}.{% else %}This link doesn't expire.{% endif %}</p>
+  <p>Recorded with <a href="https://glasspipe.dev/">GlassPipe</a>, a free tool that shows what an AI agent actually did.</p>
+  {% endif %}
+</footer>
+
+<div class="player" id="player" hidden>
+  <i></i>
+  <p><b id="player-time"></b> <span id="player-step"></span></p>
+  <button type="button" id="player-stop">{{ icon('stop') }}<span>Stop</span></button>
+</div>
+</body>
+</html>

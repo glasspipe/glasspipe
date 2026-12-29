@@ -1,0 +1,92 @@
+{% macro icon(name) %}<svg class="icon" aria-hidden="true"><use href="#i-{{ name }}"/></svg>{% endmacro %}
+
+{# Every drawing once; the page points at them #}
+{% macro drawings() %}
+<svg hidden>
+  {% for name, shape in {
+    'llm': '<path d="M20 15a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/>',
+    'tool': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+    'agent': '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 12h3.5l3.5-4.5M12 12l3.5 4.5"/>',
+    'custom': '<circle cx="12" cy="12" r="4"/>',
+    'ok': '<path d="M6 12.5l4 4 8-9"/>',
+    'error': '<path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/>',
+    'running': '<path d="M7 12h.01M12 12h.01M17 12h.01"/>',
+    'clock': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>',
+    'cost': '<circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2a3.5 3.5 0 1 0 0 5.6M12 6.2v1.9M12 15.9v1.9"/>',
+    'slowest': '<path d="M6 4h12M6 20h12M8 4v3l4 5 4-5V4M8 20v-3l4-5 4 5v3"/>',
+    'look': '<path d="M12 4.5L21 20H3zM12 10.5v4M12 17.3v.01"/>',
+    'in': '<path d="M20 5v14M4 12h11M11 8l4 4-4 4"/>',
+    'out': '<path d="M4 5v14M9 12h11M16 8l4 4-4 4"/>',
+    'link': '<path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    'copy': '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1"/>',
+    'play': '<path d="M8 5.5v13l10.5-6.5z"/>',
+    'stop': '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
+    'more': '<path d="M9 6l6 6-6 6"/>',
+  }.items() %}<symbol id="i-{{ name }}" viewBox="0 0 24 24">{{ shape | safe }}</symbol>{% endfor %}
+</svg>
+{% endmacro %}
+
+{% macro jump(step) %}<a href="#step-{{ step.n }}" data-jump>{{ step.name | short }}</a>{% endmacro %}
+
+{% macro code(value) %}<pre class="box">{{ (value if value is string else value | pretty) | redacted }}</pre>{% endmacro %}
+
+{% macro fields(values) %}
+<dl class="box">
+  {% for name, item in values.items() %}<div><dt>{{ name }}</dt><dd>{{ (item if item is string else item | pretty) | redacted }}</dd></div>{% endfor %}
+</dl>
+{% endmacro %}
+
+{% macro request(call) %}
+<div class="asked">
+  <p>{{ icon('tool') }} {{ 'Used' if call.done else 'Asked for' }} <b>{{ call.name }}</b></p>
+  {% if call.arguments is simple %}{{ fields(call.arguments) }}{% elif call.arguments %}{{ code(call.arguments) }}{% endif %}
+</div>
+{% endmacro %}
+
+{% macro block(label, value, drawing=none) %}
+{% if value is not none %}
+{% set talk = value | messages %}
+{% set answer = value | reply %}
+{% set text = value if value is string else (value.text if value is mapping and value | length == 1 and value.text is string else none) %}
+<section class="data">
+  <h4>{% if drawing %}{{ icon(drawing) }}{% endif %}<span>{{ label }}</span><button type="button" class="copy js" data-copy>{{ icon('copy') }}<span>Copy</span></button></h4>
+  <div data-text>
+  {% if talk %}
+  <div class="talk">
+    {% for message in talk %}
+    <div{% if message.reply %} class="reply"{% endif %}><b>{{ message.who }}</b>{% for part in message.parts %}{% if part.request %}{{ request(part.request) }}{% else %}<p>{{ part.text | redacted }}</p>{% endif %}{% else %}<p>(empty)</p>{% endfor %}</div>
+    {% endfor %}
+  </div>
+  {% elif answer %}
+  {% if answer.text %}<p class="box">{{ answer.text | redacted }}</p>{% endif %}
+  {% if answer.refusal %}<p class="box">{{ answer.refusal | redacted }}</p>{% endif %}
+  {% for call in answer.requests %}{{ request(call) }}{% endfor %}
+  {% if answer.thinking %}<details class="fold"><summary>{{ icon('more') }}What it was thinking</summary><p class="box">{{ answer.thinking | redacted }}</p></details>{% endif %}
+  {% elif text is not none %}<p class="box">{{ text | redacted if text else '(empty)' }}</p>
+  {% elif value is simple %}{{ fields(value) }}
+  {% else %}{{ code(value) }}{% endif %}
+  </div>
+</section>
+{% endif %}
+{% endmacro %}
+
+{% macro step_details(step) %}
+<h3>{{ step.name }}</h3>
+<p class="soft">
+  {{ KIND_NAMES[step.kind] }}{% if step.model %} to {{ step.model }}{% endif %}.{{ ' ' }}
+  {% if step.unfinished %}Not finished yet when this was shared.{% else %}Took {{ step.ms | duration }}{% if step.unpriced %}, price unknown{% elif step.cost %} and cost {{ step.cost | cost }}{% endif %}.{% endif %}{{ ' ' }}
+  {% if step.tokens_in or step.tokens_out %}Read {{ '{:,}'.format(step.tokens_in) }} tokens and wrote {{ '{:,}'.format(step.tokens_out) }}.{% endif %}
+</p>
+{% if step.failed %}
+<p class="failure"><b>{{ icon('error') }}This step failed</b>{% if step.error %}<span>{{ step.error | redacted }}</span>{% endif %}{% if step.where %}<span class="soft">{{ step.where }}</span>{% endif %}</p>
+{% endif %}
+{% if step.notes %}
+<ul class="notes">
+  {% for note in step.notes %}<li{% if note.mark %} class="warn"{% endif %}>{{ icon(note.icon or 'look') }}{{ note.text }}</li>{% endfor %}
+</ul>
+{% endif %}
+{{ block('What went in', step.input, 'in') }}
+{{ block('What came out', step.output, 'out') }}
+{% if step.input is none and step.output is none %}<p class="soft none">What went in and out of this step wasn't recorded.</p>{% endif %}
+{% if step.extra %}<details class="fold"><summary>{{ icon('more') }}Extra details</summary>{{ fields(step.extra) if step.extra is simple else code(step.extra) }}</details>{% endif %}
+{% endmacro %}

@@ -157,7 +157,7 @@ def test_page_opens_even_when_the_view_cannot_be_counted(client, use_database, t
         session.commit()
     resp = client.get(f"/t/{trace_id}")
     assert resp.status_code == 200
-    assert f"TRACE-{trace_id}" in resp.get_data(as_text=True)
+    assert "<h1>agent</h1>" in resp.get_data(as_text=True)
     assert _views(trace_id) == 0
 
 
